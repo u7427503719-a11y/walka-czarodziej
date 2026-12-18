@@ -20,6 +20,8 @@ const tradeSessions = new Map();
 const randomQueues = new Map([['1v1', []], ['2v2', []], ['1v2', []], ['1v3', []]]);
 const rankedQueues = new Map([['3v3', []]]);
 const rankedLeagues = ['DREWNO', 'KAMIEŃ', 'BRĄZ', 'ŻELAZO', 'WODA', 'LAWA', 'OBSYDIAN'];
+const arenaIds = new Set(['sanctum', 'crystal', 'ruins']);
+function normalizeArenaId(value) { return arenaIds.has(value) ? value : 'sanctum'; }
 const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const dataDirectory = process.env.DATA_DIR || path.join(os.homedir(), '.walka-czarodziejow');
 const accountFile = path.join(dataDirectory, 'accounts.json');
@@ -645,7 +647,10 @@ const server = http.createServer((request, response) => {
 
 const webSocketServer = new WebSocket.Server({ server });
 function send(socket, message) { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); }
-function broadcast(room, sender, message) { room.forEach(socket => { if (socket !== sender) send(socket, message); }); }
+function broadcast(room, sender, message) {
+  room.forEach(socket => { if (socket !== sender) send(socket, message); });
+  (room?.spectators || new Set()).forEach(socket => { if (socket !== sender) send(socket, message); });
+}
 function sendSocialError(socket, context, message) { send(socket, { type: 'social-error', context, message }); }
 function sendFriendState(account, notice = '') {
   const nick = normalizeNick(account?.nick).toLowerCase();
@@ -655,14 +660,35 @@ function sendFriendState(account, notice = '') {
   send(socket, {
     type: 'friend-state',
     friends: Array.isArray(friends) ? friends : [],
+    onlineFriends: getOnlineFriends(account),
     requests: accountFriendRequests(account),
     notice
   });
 }
+function getOnlineFriends(account) {
+  return accountFriends(account)
+    .map(nick => activeSocketsByNick.get(nick))
+    .filter(socket => socket?.readyState === WebSocket.OPEN)
+    .map(socket => socket.nick);
+}
+function sendFriendPresence(account) {
+  const nick = normalizeNick(account?.nick).toLowerCase();
+  const socket = activeSocketsByNick.get(nick);
+  if (socket) send(socket, { type: 'friend-presence', onlineFriends: getOnlineFriends(account) });
+}
+function notifyFriendsPresenceChanged(nick) {
+  const accounts = readAccounts();
+  const accountEntry = findAccountEntry(accounts, nick);
+  if (!accountEntry) return;
+  for (const friendNick of accountFriends(accountEntry[1])) {
+    const friendEntry = findAccountEntry(accounts, friendNick);
+    if (friendEntry) sendFriendPresence(friendEntry[1]);
+  }
+}
 function safeTradeOffer(offer = {}) { return { items: Array.isArray(offer.items) ? offer.items.slice(0, 100).map(item => ({ id: String(item.id || '').slice(0, 64), label: String(item.label || '').slice(0, 80) })).filter(item => /^(keychain|hat|wizard):[a-z0-9-]+$/i.test(item.id)) : [], coins: Math.max(0, Math.min(1e9, Number(offer.coins) || 0)) }; }
 function groupState(group) { return { type: 'group-state', groupId: group.id, members: [...group.members].map(player => player.nick) }; }
 function removeFromQueue(socket) { for (const queues of [randomQueues, rankedQueues]) for (const queue of queues.values()) { const index = queue.findIndex(party => party.members.has(socket)); if (index >= 0) queue.splice(index, 1); } }
-function leaveRoom(socket) { removeFromQueue(socket); if (socket.nick && activeSocketsByNick.get(socket.nick.toLowerCase()) === socket) activeSocketsByNick.delete(socket.nick.toLowerCase()); if (socket.groupId) { const group = groups.get(socket.groupId); if (group) { group.members.delete(socket); if (group.members.size < 2) { groups.delete(group.id); group.members.forEach(member => { member.groupId = ''; send(member, { type: 'group-state', groupId: '', members: [] }); }); } else group.members.forEach(member => send(member, groupState(group))); } } if (!socket.room) return; const room = rooms.get(socket.room); if (room) { room.delete(socket); if (!room.size) rooms.delete(socket.room); else broadcast(room, socket, { type: 'opponent-left' }); } socket.room = ''; }
+function leaveRoom(socket, disconnected = false) { removeFromQueue(socket); if (disconnected && socket.nick && activeSocketsByNick.get(socket.nick.toLowerCase()) === socket) { activeSocketsByNick.delete(socket.nick.toLowerCase()); notifyFriendsPresenceChanged(socket.nick); } if (socket.groupId) { const group = groups.get(socket.groupId); if (group) { group.members.delete(socket); if (group.members.size < 2) { groups.delete(group.id); group.members.forEach(member => { member.groupId = ''; send(member, { type: 'group-state', groupId: '', members: [] }); }); } else group.members.forEach(member => send(member, groupState(group))); } } if (!socket.room) return; const room = rooms.get(socket.room); if (room) { if (socket.spectator) room.spectators?.delete(socket); else room.delete(socket); if (!room.size) { room.spectators?.forEach(spectator => send(spectator, { type: 'opponent-left' })); rooms.delete(socket.room); } else if (!socket.spectator) broadcast(room, socket, { type: 'opponent-left' }); } socket.room = ''; socket.spectator = false; }
 function finishRoom(socket, message) {
   if (!socket.room) return;
   const code = socket.room;
@@ -692,6 +718,7 @@ function finishRoom(socket, message) {
   }
   writeCareer(career);
   room.forEach(player => { send(player, { type: 'round-ended', winnerNick, winnerTeamId }); player.room = ''; });
+  room.spectators?.forEach(spectator => { send(spectator, { type: 'round-ended', winnerNick, winnerTeamId }); spectator.room = ''; spectator.spectator = false; });
   rooms.delete(code);
 }
 function safeProfile(profile = {}, grantedWizards = []) {
@@ -699,7 +726,7 @@ function safeProfile(profile = {}, grantedWizards = []) {
   if (wizardId === 'napoleon' && !grantedWizards.includes('napoleon')) wizardId = 'apprentice';
   return { role: ['owner', 'admin'].includes(profile.role) ? profile.role : 'user', dropEnabled: profile.dropEnabled === true, dropCharm: String(profile.dropCharm || ''), damageReduction: Math.max(0, Math.min(.8, Number(profile.damageReduction) || 0)), damageMultiplier: Math.max(.5, Math.min(4, Number(profile.damageMultiplier) || 1)), hatId: ['strength-hat', 'guard-hat', 'light-hat'].includes(profile.hatId) ? profile.hatId : '', skinId: ['gold', 'spark', 'spring', 'monochrome'].includes(profile.skinId) ? profile.skinId : '', wizardId, title: String(profile.title || '').slice(0, 48) };
 }
-function createMatch(firstParty, secondParty, code, matchType = '1v1', ranked = false) { const room = new Set([...firstParty.members, ...secondParty.members]); rooms.set(code, room); for (const party of [firstParty, secondParty]) for (const player of party.members) { player.room = code; player.teamId = party.id; player.rankedMatch = ranked; player.rankedQueueActive = false; } const participants = [...room].map(player => ({ nick: player.nick, teamId: player.teamId, ...player.profile })); for (const party of [firstParty, secondParty]) { const team = [...party.members]; const opponents = [...(party === firstParty ? secondParty : firstParty).members].map(player => ({ nick: player.nick, ...player.profile })); team.forEach(player => send(player, { type: 'matched', matchType, ranked, teamId: party.id, team: team.map(member => member.nick), opponents, opponent: opponents[0], players: participants })); } }
+function createMatch(firstParty, secondParty, code, matchType = '1v1', ranked = false) { const room = new Set([...firstParty.members, ...secondParty.members]); room.publicMatch = true; room.matchType = matchType; room.ranked = ranked; room.started = false; room.arenaId = normalizeArenaId([...firstParty.members][0]?.arenaId); rooms.set(code, room); for (const party of [firstParty, secondParty]) for (const player of party.members) { player.room = code; player.teamId = party.id; player.rankedMatch = ranked; player.rankedQueueActive = false; } const participants = [...room].map(player => ({ nick: player.nick, teamId: player.teamId, ...player.profile })); for (const party of [firstParty, secondParty]) { const team = [...party.members]; const opponents = [...(party === firstParty ? secondParty : firstParty).members].map(player => ({ nick: player.nick, ...player.profile })); team.forEach(player => send(player, { type: 'matched', matchType, ranked, arenaId: room.arenaId, teamId: party.id, team: team.map(member => member.nick), opponents, opponent: opponents[0], players: participants })); } }
 function enqueueRandom(socket, requestedType = '1v1', ranked = false) { const queues = ranked ? rankedQueues : randomQueues; const matchType = ranked ? '3v3' : queues.has(requestedType) ? requestedType : '1v1'; if (socket.room || !socket.nick) { send(socket, { type: 'queue-error', message: 'NIE MOŻNA DOŁĄCZYĆ DO KOLEJKI' }); return; } removeFromQueue(socket); let party = socket.groupId ? groups.get(socket.groupId) : null; if (!party) party = { id: `solo:${socket.nick.toLowerCase()}`, members: new Set([socket]) }; const maxPartySize = matchType === '3v3' || matchType === '1v3' ? 3 : 2; if (party.members.size > maxPartySize || [...party.members].some(member => member.room)) { send(socket, { type: 'queue-error', message: 'GRUPA JEST ZA DUŻA LUB JEST JUŻ W MECZU' }); return; } if (ranked && party.members.size !== 3) { send(socket, { type: 'queue-error', message: 'RANKING 3 NA 3 WYMAGA PEŁNEJ DRUŻYNY TRZECH GRACZY' }); return; } if ([...party.members][0] !== socket) { send(socket, { type: 'queue-error', message: 'LIDER GRUPY URUCHAMIA DOPASOWYWANIE' }); return; } party.ranked = ranked; socket.rankedQueueActive = ranked; const queue = queues.get(matchType); const opponentIndex = queue.findIndex(candidate => { if (candidate.id === party.id || [...candidate.members].some(member => member.room)) return false; const sizes = [party.members.size, candidate.members.size].sort((left, right) => left - right); return matchType === '3v3' ? sizes[0] === 3 && sizes[1] === 3 : matchType === '2v2' ? sizes[0] === 2 && sizes[1] === 2 : matchType === '1v2' ? sizes[0] === 1 && sizes[1] === 2 : matchType === '1v3' ? sizes[0] === 1 && sizes[1] === 3 : sizes[0] === 1 && sizes[1] === 1; }); send(socket, { type: 'queue-waiting', matchType, teamSize: party.members.size, ranked }); if (opponentIndex < 0) { queue.push(party); return; } const [opponentParty] = queue.splice(opponentIndex, 1); createMatch(party, opponentParty, `random-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, matchType, ranked); }
 
 webSocketServer.on('connection', socket => {
@@ -732,6 +759,7 @@ webSocketServer.on('connection', socket => {
       activeSocketsByNick.set(socket.nick.toLowerCase(), socket);
       send(socket, { type: 'hello', nick: socket.nick });
       sendFriendState(accountEntry[1]);
+      notifyFriendsPresenceChanged(socket.nick);
       return;
     }
     if (message.type === 'logout') {
@@ -745,6 +773,26 @@ webSocketServer.on('connection', socket => {
         activeSessionsByNick.get(socket.nick.toLowerCase()) !== socket.sessionToken) {
       sendSocialError(socket, 'account', 'SESJA WYGASŁA // ZALOGUJ SIĘ PONOWNIE');
       socket.close(1008, 'Session expired');
+      return;
+    }
+    if (message.type === 'active-matches') {
+      const matches = [...rooms.entries()]
+        .filter(([, room]) => room.publicMatch && room.started && room.size >= 2 && !room.has(socket))
+        .map(([id, room]) => ({
+          id,
+          matchType: room.matchType || '1v1',
+          arenaId: room.arenaId || 'sanctum',
+          ranked: room.ranked === true,
+          players: [...room].map(player => player.nick).filter(Boolean),
+          spectators: room.spectators?.size || 0
+        }));
+      send(socket, { type: 'active-matches', matches });
+      return;
+    }
+    if (message.type === 'friends-presence') {
+      const accounts = readAccounts();
+      const accountEntry = findAccountEntry(accounts, socket.nick);
+      if (accountEntry) sendFriendPresence(accountEntry[1]);
       return;
     }
     if (message.type === 'friend-privacy') {
@@ -933,7 +981,7 @@ webSocketServer.on('connection', socket => {
       }
       return;
     }
-    if (message.type === 'queue-random') { socket.profile = safeProfile(message.profile || socket.profile, socket.grantedWizards); enqueueRandom(socket, String(message.matchType || '1v1'), message.ranked === true); return; }
+    if (message.type === 'queue-random') { socket.profile = safeProfile(message.profile || socket.profile, socket.grantedWizards); socket.arenaId = normalizeArenaId(message.arenaId); enqueueRandom(socket, String(message.matchType || '1v1'), message.ranked === true); return; }
     if (message.type === 'queue-cancel') { socket.rankedQueueActive = false; removeFromQueue(socket); send(socket, { type: 'queue-cancelled' }); return; }
     if (message.type === 'bot-match-start') {
       const botMatchLimits = { bot: 1, 'bot-one-two': 2, 'bot-one-three': 3, 'bot-two-two': 2 };
@@ -962,20 +1010,53 @@ webSocketServer.on('connection', socket => {
       send(socket, state);
       return;
     }
+    if (message.type === 'spectate') {
+      const code = String(message.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!code || socket.room || !socket.nick) return;
+      const room = rooms.get(code);
+      if (!room || room.size !== 2) { send(socket, { type: 'spectate-error', message: 'POJEDYNEK NIE ISTNIEJE LUB JESZCZE SIĘ NIE ROZPOCZĄŁ' }); return; }
+      room.spectators ||= new Set();
+      room.spectators.add(socket);
+      socket.room = code;
+      socket.spectator = true;
+      const players = [...room].map(player => ({ nick: player.nick, teamId: player.teamId, ...player.profile }));
+      send(socket, { type: 'spectate-started', code, players, teamId: players[0]?.teamId || '', arenaId: room.arenaId || 'sanctum', ranked: room.ranked === true });
+      return;
+    }
+    if (message.type === 'spectate-match') {
+      const matchId = String(message.matchId || '');
+      const room = rooms.get(matchId);
+      if (!matchId || socket.room || !socket.nick || !room?.publicMatch || !room.started || room.size < 2 || room.has(socket)) {
+        send(socket, { type: 'spectate-error', message: 'TEN MECZ NIE JEST JUŻ DOSTĘPNY DO OGLĄDANIA' });
+        return;
+      }
+      room.spectators ||= new Set();
+      room.spectators.add(socket);
+      socket.room = matchId;
+      socket.spectator = true;
+      const players = [...room].map(player => ({ nick: player.nick, teamId: player.teamId, ...player.profile }));
+      send(socket, { type: 'spectate-started', code: matchId, players, teamId: players[0]?.teamId || '', arenaId: room.arenaId || 'sanctum', ranked: room.ranked === true });
+      return;
+    }
     if (message.type === 'join') {
       const code = String(message.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (!code || socket.room || !socket.nick) return;
       const room = rooms.get(code) || new Set();
       if (room.size >= 2) { send(socket, { type: 'room-full' }); return; }
+      room.arenaId ||= normalizeArenaId(message.arenaId);
       room.add(socket);
       rooms.set(code, room);
       socket.room = code;
       socket.profile = safeProfile(message.profile || socket.profile, socket.grantedWizards);
       send(socket, { type: 'waiting', code });
-      if (room.size === 2) { const players = [...room]; players.forEach((player, index) => { player.teamId = `${code}:${index}`; }); const participants = players.map(player => ({ nick: player.nick, teamId: player.teamId, ...player.profile })); players.forEach((player, index) => { const opponent = { nick: players[1 - index].nick, ...players[1 - index].profile }; send(player, { type: 'matched', teamId: player.teamId, team: [player.nick], opponents: [opponent], opponent, players: participants }); }); }
+      if (room.size === 2) { const players = [...room]; players.forEach((player, index) => { player.teamId = `${code}:${index}`; }); const participants = players.map(player => ({ nick: player.nick, teamId: player.teamId, ...player.profile })); players.forEach((player, index) => { const opponent = { nick: players[1 - index].nick, ...players[1 - index].profile }; send(player, { type: 'matched', arenaId: room.arenaId, teamId: player.teamId, team: [player.nick], opponents: [opponent], opponent, players: participants }); }); }
       return;
     }
     if (!socket.room) return;
+    if (socket.spectator) {
+      if (message.type === 'leave-room') leaveRoom(socket);
+      return;
+    }
     if (message.type === 'game-over') { finishRoom(socket, message); return; }
     if (message.type === 'kill' && message.targetNick) {
       const room = rooms.get(socket.room);
@@ -991,10 +1072,14 @@ webSocketServer.on('connection', socket => {
       return;
     }
     if (message.type === 'leave-room') { leaveRoom(socket); return; }
-    if (['state', 'spell', 'damage', 'reflect', 'leaf-gust'].includes(message.type)) broadcast(rooms.get(socket.room), socket, message);
+    if (['state', 'spell', 'damage', 'reflect', 'leaf-gust'].includes(message.type)) {
+      const room = rooms.get(socket.room);
+      if (message.type === 'state' && room?.publicMatch) room.started = true;
+      broadcast(room, socket, message);
+    }
   });
-  socket.on('close', () => leaveRoom(socket));
-  socket.on('error', () => leaveRoom(socket));
+  socket.on('close', () => leaveRoom(socket, true));
+  socket.on('error', () => leaveRoom(socket, true));
 });
 
 server.listen(port, host, () => console.log(`Walka Czarodziejow: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`));
