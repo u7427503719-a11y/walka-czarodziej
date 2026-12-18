@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WALKA CZARODZIEJÓW</title>
-  <link rel="stylesheet" href="styles.css?v=napoleon-owner-button-5" />
+  <link rel="stylesheet" href="styles.css?v=arena-selection-1" />
 </head>
 <body>
   <main class="game-shell">
@@ -109,6 +109,7 @@
         <div class="profile-ranking-actions">
           <button id="openRankingsButton" type="button">TOPKI</button>
           <button id="leaderboardButton" type="button">RANKING MIESIĄCA <span>TOP 5</span></button>
+          <button id="achievementsButton" type="button">OSIĄGNIĘCIA <span id="achievementBadge">0/8</span></button>
         </div>
         <canvas id="avatarDrawCanvas" width="280" height="280" aria-label="Rysunek avatara"></canvas>
         <div class="profile-actions"><button id="avatarClear" type="button">WYCZYŚĆ RYSUNEK</button><button id="avatarSave" type="button">ZAPISZ AVATAR</button></div>
@@ -146,6 +147,15 @@
           <div class="account-details hidden" id="accountDetails"><strong id="accountStatsName"></strong><span id="accountStatsCoins"></span><div id="accountCharacters"></div><button id="deleteAccountButton" type="button">USUŃ KONTO</button></div>
         </section>
         <button id="logoutButton" class="logout-button" type="button">WYLOGUJ SIĘ</button>
+      </div>
+    </section>
+    <section class="achievements-modal hidden" id="achievementsModal" role="dialog" aria-modal="true" aria-labelledby="achievementsTitle">
+      <div class="achievements-window">
+        <button id="achievementsClose" class="shop-close" type="button">X</button>
+        <div class="eyebrow">ARCANE COUNCIL // ODZNAKI</div>
+        <h3 id="achievementsTitle">OSIĄGNIĘCIA</h3>
+        <div class="achievement-summary" id="achievementSummary">0 ODBLOKOWANYCH</div>
+        <div class="achievement-list" id="achievementList"></div>
       </div>
     </section>
     <section class="confirm-modal hidden" id="confirmDeleteModal" role="dialog" aria-modal="true"><div class="confirm-window"><p>CZY NA PEWNO CHCESZ USUNĄĆ KONTO?</p><div><button id="confirmDeleteYes" type="button">TAK</button><button id="confirmDeleteNo" type="button">NIE</button></div></div></section>
@@ -403,6 +413,15 @@
             <div id="leaderboardStatus" class="leaderboard-status"></div>
           </div>
         </div>
+        <label class="arena-picker" for="arenaSelect">
+          ARENA
+          <select id="arenaSelect">
+            <option value="sanctum">RUNICZNY KRĄG</option>
+            <option value="crystal">KRYSZTAŁOWA JASKINIA</option>
+            <option value="ruins">STARE RUINY</option>
+          </select>
+          <span id="arenaDescription">KLASYCZNA ARENA BEZ PRZESZKÓD</span>
+        </label>
         <div class="mode-buttons">
           <button id="modeSelectButton" type="button" aria-expanded="false" aria-controls="modeOptions">TRYB GRY <span>⌄</span></button>
           <div class="mode-options hidden" id="modeOptions">
@@ -412,12 +431,24 @@
             <button class="secondary" type="button" data-game-mode="bot-one-three">Walka z trzema botami: 1 na 3</button>
             <button class="secondary" type="button" data-game-mode="player">Gra z graczem przez kod</button>
             <button class="secondary" type="button" data-game-mode="ranked">Rankingowy: 3 na 3</button>
+            <button class="secondary" type="button" data-game-mode="spectator">Obserwuj aktywny mecz</button>
           </div>
           <button id="playButton" type="button">ZAGRAJ <span>→</span></button>
         </div>
         <div class="result-message hidden" id="resultMessage"></div>
         <div class="join-note" id="joinNote">WPISZ TEN SAM KOD, ABY ZAGRAĆ Z DRUGĄ OSOBĄ</div>
         <div class="start-note">GRACZ 1: WASD + SPACJA&nbsp;&nbsp; / &nbsp;&nbsp;GRACZ 2: STRZAŁKI + NUM 0</div>
+      </div>
+    </section>
+
+    <section class="active-matches-modal hidden" id="activeMatchesModal" role="dialog" aria-modal="true" aria-labelledby="activeMatchesTitle">
+      <div class="active-matches-window">
+        <button id="activeMatchesClose" class="shop-close" type="button">X</button>
+        <div class="eyebrow">ARCANE COUNCIL // ARENA NA ŻYWO</div>
+        <h3 id="activeMatchesTitle">AKTYWNE MECZE</h3>
+        <button id="activeMatchesRefresh" class="active-matches-refresh" type="button">ODŚWIEŻ LISTĘ</button>
+        <div id="activeMatchesStatus" class="active-matches-status" role="status">ŁADOWANIE MECZÓW...</div>
+        <div id="activeMatchesList" class="active-matches-list"></div>
       </div>
     </section>
 
@@ -436,8 +467,9 @@
 
     <div class="toast" id="toast"></div>
     <button id="previewExitButton" class="preview-exit hidden" type="button">ZAKOŃCZ TEST</button>
+    <button id="spectatorExitButton" class="spectator-exit hidden" type="button">OPUŚĆ OBSERWACJĘ</button>
     <div class="rotate-prompt" id="rotatePrompt"><div><strong>OBRÓĆ URZĄDZENIE</strong><span>GRA WYMAGA UKŁADU POZIOMEGO</span></div></div>
   </main>
-  <script src="game.js?v=napoleon-owner-button-5"></script>
+  <script src="game.js?v=arena-selection-1"></script>
 </body>
 </html>
