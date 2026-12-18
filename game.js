@@ -60,7 +60,8 @@ const progressMapNames = [
   'arcanaEquipped', 'arcanaKeychainLevels', 'arcanaDropEnabled', 'arcanaDropCharm',
   'arcanaAvatars', 'arcanaMatchBlocked', 'arcanaHats', 'arcanaHatLevels',
   'arcanaEquippedHat', 'arcanaWizardWins', 'arcanaSelectedTitle', 'arcanaFriends',
-  'arcanaFriendRequests', 'arcanaRejectFriendRequests', 'arcanaBans', 'arcanaPlayerData', 'arcanaSkins', 'arcanaEquippedSkin'
+  'arcanaFriendRequests', 'arcanaRejectFriendRequests', 'arcanaBans', 'arcanaPlayerData', 'arcanaSkins', 'arcanaEquippedSkin',
+  'arcanaAchievements'
 ];
 function findLocalAccountEntryByNick(nick) {
   const normalized = String(nick || '').trim().toLowerCase();
@@ -302,20 +303,83 @@ function drawAvatar(canvas, data, nick) {
   image.onload = () => context.drawImage(image, 0, 0, width, height);
   image.src = data;
 }
-function updateProfile() { if (!currentUser) return; const key = currentUser.toLowerCase(); const equipped = getEquippedKeychains(); const dropMap = getMap('arcanaDropCharm'); const previous = dropMap[key]; profileUi.dropCharm.innerHTML = equipped.length ? equipped.map(id => `<option value="${id}">${keychains[id].name}</option>`).join('') : '<option value="">BRAK ZAŁOŻONYCH BRELOCZKÓW</option>'; profileUi.dropCharm.disabled = equipped.length === 0; profileUi.dropCharm.value = equipped.includes(previous) ? previous : (equipped[0] || ''); if (equipped.length && !equipped.includes(previous)) { dropMap[key] = equipped[0]; saveMap('arcanaDropCharm', dropMap); } profileUi.dropEnabled.checked = Boolean(getMap('arcanaDropEnabled')[key]); profileUi.dropEnabled.disabled = equipped.length === 0; profileUi.rejectFriendRequests.checked = Boolean(getMap('arcanaRejectFriendRequests')[key]); updateTitleChoices(); }
+function updateProfile() { if (!currentUser) return; const key = currentUser.toLowerCase(); const equipped = getEquippedKeychains(); const dropMap = getMap('arcanaDropCharm'); const previous = dropMap[key]; profileUi.dropCharm.innerHTML = equipped.length ? equipped.map(id => `<option value="${id}">${keychains[id].name}</option>`).join('') : '<option value="">BRAK ZAŁOŻONYCH BRELOCZKÓW</option>'; profileUi.dropCharm.disabled = equipped.length === 0; profileUi.dropCharm.value = equipped.includes(previous) ? previous : (equipped[0] || ''); if (equipped.length && !equipped.includes(previous)) { dropMap[key] = equipped[0]; saveMap('arcanaDropCharm', dropMap); } profileUi.dropEnabled.checked = Boolean(getMap('arcanaDropEnabled')[key]); profileUi.dropEnabled.disabled = equipped.length === 0; profileUi.rejectFriendRequests.checked = Boolean(getMap('arcanaRejectFriendRequests')[key]); updateTitleChoices(); updateAchievements(); }
 function applyGameTheme(theme) { const selectedTheme = theme === 'light' ? 'light' : 'dark'; document.body.dataset.theme = selectedTheme; profileUi.theme.value = selectedTheme; localStorage.setItem('arcanaTheme', selectedTheme); }
 function updateLanguageSelection(language) { const option = Array.from(profileUi.language.options).find(item => item.value === language) || profileUi.language.options[0]; profileUi.language.value = option.value; profileUi.languageFlag.textContent = option.textContent.trim().split(' ')[0]; document.documentElement.lang = option.value; localStorage.setItem('arcanaLanguage', option.value); }
 function saveFriendRequestPrivacy(rejectRequests) { const key = currentUser.toLowerCase(); const settings = getMap('arcanaRejectFriendRequests'); settings[key] = rejectRequests; saveMap('arcanaRejectFriendRequests', settings); if (window.connectMatchSocket && window.sendNetwork) connectMatchSocket(() => sendNetwork({ type: 'friend-privacy', rejectRequests })); }
 function openProfile() { const key = currentUser.toLowerCase(); profileUi.name.textContent = getAccounts()[key]?.nick || currentUser; profileUi.modal.classList.remove('hidden'); updateProfile(); updateAccountDirectory(); const avatar = getMap('arcanaAvatars')[key] || ''; drawAvatar(profileUi.avatar, avatar, currentUser); drawAvatar(profileUi.editor, avatar, currentUser); }
-function recordWizardWin() { if (matchWinRecorded || !currentUser) return; matchWinRecorded = true; const key = currentUser.toLowerCase(); const wins = getMap('arcanaWizardWins'); wins[key] ||= {}; const previous = Number(wins[key][selectedWizard] || 0); wins[key][selectedWizard] = previous + 1; saveMap('arcanaWizardWins', wins); if (previous < 500 && wins[key][selectedWizard] >= 500) setToast(`TYTUŁ ODBLOKOWANY: ${wizardTitles[selectedWizard]}`); updateTitleChoices(); connectMatchSocket(() => sendNetwork({ type: 'career-win' })); }
-function moveAccountData(oldNick, newNick) { const oldKey = oldNick.toLowerCase(); const newKey = newNick.toLowerCase(); const accounts = getAccounts(); const account = accounts[oldKey] || {}; delete accounts[oldKey]; account.nick = newNick; accounts[newKey] = account; localStorage.setItem('arcanaAccounts', JSON.stringify(accounts)); ['arcanaBans', 'arcanaBalances', 'arcanaOwned', 'arcanaSelectedWizards', 'arcanaKeychains', 'arcanaEquipped', 'arcanaKeychainLevels', 'arcanaDropEnabled', 'arcanaDropCharm', 'arcanaRejectFriendRequests', 'arcanaAvatars', 'arcanaMatchBlocked', 'arcanaHats', 'arcanaHatLevels', 'arcanaEquippedHat', 'arcanaWizardWins', 'arcanaSelectedTitle', 'arcanaSkins', 'arcanaEquippedSkin'].forEach(name => { const map = getMap(name); if (Object.hasOwn(map, oldKey)) { map[newKey] = map[oldKey]; delete map[oldKey]; saveMap(name, map); } }); ['arcanaFriends', 'arcanaFriendRequests'].forEach(name => { const map = getMap(name); if (map[oldKey]) { map[newKey] = map[oldKey]; delete map[oldKey]; } Object.keys(map).forEach(owner => { map[owner] = (map[owner] || []).map(nick => nick.toLowerCase() === oldKey ? newNick : nick); }); saveMap(name, map); }); }
+const achievementDefinitions = [
+  { id: 'first-duel', icon: '⚔', name: 'PIERWSZA KARTA', description: 'Rozegraj pierwszy pojedynek.', target: 1, type: 'duels', reward: 100 },
+  { id: 'first-win', icon: '✦', name: 'ISKRĄ DO ZWYCIĘSTWA', description: 'Wygrywaj pierwszy pojedynek.', target: 1, type: 'wins', reward: 150 },
+  { id: 'wins-10', icon: '◆', name: 'MISTRZ ARENY', description: 'Wygraj 10 pojedynków.', target: 10, type: 'wins', reward: 300 },
+  { id: 'wins-50', icon: '♛', name: 'WIELKI CZARODZIEJ', description: 'Wygraj 50 pojedynków.', target: 50, type: 'wins', reward: 750 },
+  { id: 'wins-100', icon: '☀', name: 'LEGENDARNY', description: 'Wygraj 100 pojedynków.', target: 100, type: 'wins', reward: 1500 },
+  { id: 'duels-25', icon: '◈', name: 'WETERAN', description: 'Rozegraj 25 pojedynków.', target: 25, type: 'duels', reward: 500 },
+  { id: 'collector-5', icon: '✚', name: 'KOLEKCJONER', description: 'Posiadaj co najmniej 5 czarodziejów.', target: 5, type: 'owned', reward: 400 },
+  { id: 'duels-100', icon: '∞', name: 'NIEUSTĘPLIWOŚĆ', description: 'Rozegraj 100 pojedynków.', target: 100, type: 'duels', reward: 2000 }
+];
+function getAchievementState() {
+  if (!currentUser) return { duels: 0, wins: 0, losses: 0, earned: [] };
+  const map = getMap('arcanaAchievements');
+  return { duels: 0, wins: 0, losses: 0, earned: [], ...(map[currentUser.toLowerCase()] || {}) };
+}
+function getOwnedWizardCount() {
+  if (!currentUser) return 0;
+  const key = currentUser.toLowerCase();
+  const owned = getMap('arcanaOwned')[key] || [];
+  const account = getAccounts()[key];
+  return new Set(['apprentice', ...(owned || []), ...(account?.wizards || [])]).size;
+}
+function updateAchievements(change = {}) {
+  if (!currentUser) return;
+  const key = currentUser.toLowerCase();
+  const map = getMap('arcanaAchievements');
+  const state = { duels: 0, wins: 0, losses: 0, earned: [], ...(map[key] || {}) };
+  state.duels = Number(state.duels) + (change.duels || 0);
+  state.wins = Number(state.wins) + (change.wins || 0);
+  state.losses = Number(state.losses) + (change.losses || 0);
+  state.earned = Array.isArray(state.earned) ? state.earned : [];
+  const newlyEarned = [];
+  achievementDefinitions.forEach(item => {
+    if (state.earned.includes(item.id)) return;
+    const current = item.type === 'owned' ? getOwnedWizardCount() : Number(state[item.type] || 0);
+    if (current >= item.target) {
+      state.earned.push(item.id);
+      newlyEarned.push(item);
+    }
+  });
+  map[key] = state;
+  saveMap('arcanaAchievements', map);
+  newlyEarned.forEach(item => {
+    coins += item.reward;
+    setToast(`OSIĄGNIĘCIE: ${item.name} // +${item.reward} MONET`);
+  });
+  if (newlyEarned.length) persistCoins();
+  updateAchievementsUI();
+}
+function updateAchievementsUI() {
+  const state = getAchievementState();
+  const list = document.getElementById('achievementList');
+  const summary = document.getElementById('achievementSummary');
+  const badge = document.getElementById('achievementBadge');
+  if (!list || !summary || !badge) return;
+  summary.textContent = `${state.earned.length}/${achievementDefinitions.length} ODBLOKOWANYCH`;
+  badge.textContent = `${state.earned.length}/${achievementDefinitions.length}`;
+  list.innerHTML = achievementDefinitions.map(item => {
+    const earned = state.earned.includes(item.id);
+    const current = item.type === 'owned' ? getOwnedWizardCount() : Number(state[item.type] || 0);
+    return `<div class="achievement-card ${earned ? 'earned' : 'locked'}"><div class="achievement-icon">${item.icon}</div><div class="achievement-copy"><b>${item.name}</b><span>${item.description}</span></div><div class="achievement-progress">${earned ? `+${item.reward} MONET` : `${Math.min(current, item.target)}/${item.target}`}</div></div>`;
+  }).join('');
+}
+function recordWizardWin() { if (matchWinRecorded || !currentUser) return; matchWinRecorded = true; const key = currentUser.toLowerCase(); const wins = getMap('arcanaWizardWins'); wins[key] ||= {}; const previous = Number(wins[key][selectedWizard] || 0); wins[key][selectedWizard] = previous + 1; saveMap('arcanaWizardWins', wins); if (previous < 500 && wins[key][selectedWizard] >= 500) setToast(`TYTUŁ ODBLOKOWANY: ${wizardTitles[selectedWizard]}`); updateTitleChoices(); updateAchievements({ duels: 1, wins: 1 }); connectMatchSocket(() => sendNetwork({ type: 'career-win' })); }
+function moveAccountData(oldNick, newNick) { const oldKey = oldNick.toLowerCase(); const newKey = newNick.toLowerCase(); const accounts = getAccounts(); const account = accounts[oldKey] || {}; delete accounts[oldKey]; account.nick = newNick; accounts[newKey] = account; localStorage.setItem('arcanaAccounts', JSON.stringify(accounts)); ['arcanaBans', 'arcanaBalances', 'arcanaOwned', 'arcanaSelectedWizards', 'arcanaKeychains', 'arcanaEquipped', 'arcanaKeychainLevels', 'arcanaDropEnabled', 'arcanaDropCharm', 'arcanaRejectFriendRequests', 'arcanaAvatars', 'arcanaMatchBlocked', 'arcanaHats', 'arcanaHatLevels', 'arcanaEquippedHat', 'arcanaWizardWins', 'arcanaSelectedTitle', 'arcanaSkins', 'arcanaEquippedSkin', 'arcanaAchievements'].forEach(name => { const map = getMap(name); if (Object.hasOwn(map, oldKey)) { map[newKey] = map[oldKey]; delete map[oldKey]; saveMap(name, map); } }); ['arcanaFriends', 'arcanaFriendRequests'].forEach(name => { const map = getMap(name); if (map[oldKey]) { map[newKey] = map[oldKey]; delete map[oldKey]; } Object.keys(map).forEach(owner => { map[owner] = (map[owner] || []).map(nick => nick.toLowerCase() === oldKey ? newNick : nick); }); saveMap(name, map); }); }
 async function changeAccountNick(event) { event.preventDefault(); const oldNick = document.getElementById('changeNickCurrent').value.trim(); const newNick = document.getElementById('changeNickNew').value.trim(); const message = document.getElementById('nickChangeMessage'); message.textContent = ''; if (onlineMatch || running) { message.textContent = 'ZAKOŃCZ MECZ PRZED ZMIANĄ NICKU'; return; } if (oldNick.toLowerCase() !== currentUser.toLowerCase()) { message.textContent = 'WPISZ SWÓJ OBECNY NICK'; return; } try { const remote = await authRequest('change-nick', { currentNick: currentUser, currentPassword: document.getElementById('changeNickPassword').value, newNick }); moveAccountData(currentUser, remote.nick); currentUser = remote.nick; localStorage.setItem('arcanaCurrentUser', currentUser); ui.playerName.textContent = `GRACZ: ${currentUser}`; profileUi.name.textContent = currentUser; document.getElementById('changeNickCurrent').value = ''; document.getElementById('changeNickPassword').value = ''; document.getElementById('changeNickNew').value = ''; updateFriends(); updateAccountDirectory(); if (matchSocket) { matchSocket.close(); matchSocket = null; } message.textContent = 'NICK ZMIENIONY'; } catch (error) { message.textContent = error.message; } }
 async function changeAccountPassword(event) { event.preventDefault(); const message = document.getElementById('passwordChangeMessage'); message.textContent = ''; const newPassword = document.getElementById('changePasswordNew').value; if (newPassword !== document.getElementById('changePasswordRepeat').value) { message.textContent = 'NOWE HASŁA NIE SĄ TAKIE SAME'; return; } try { const result = await authRequest('change-password', { currentNick: currentUser, currentPassword: document.getElementById('changePasswordCurrent').value, newPassword, confirmPassword: document.getElementById('changePasswordRepeat').value }); sessionPassword = newPassword; sessionToken = result.sessionToken; const accounts = getAccounts(); accounts[currentUser.toLowerCase()].serverSynced = true; delete accounts[currentUser.toLowerCase()].password; localStorage.setItem('arcanaAccounts', JSON.stringify(accounts)); profileUi.passwordForm.reset(); message.textContent = 'HASŁO ZMIENIONE'; } catch (error) { message.textContent = error.message; } }
 function updateAccountDirectory() { const accounts = getAccounts(); const entries = Object.entries(accounts).filter(([key, account]) => account?.nick && key !== SUPER_OWNER_NICK).sort((left, right) => left[1].nick.localeCompare(right[1].nick)); accountUi.list.innerHTML = entries.map(([key, account]) => `<button type="button" data-account-view="${encodeURIComponent(key)}">${escapeHtml(account.nick)}</button>`).join('') || '<span class="friends-empty">BRAK KONT</span>'; }
 function showAccountDetails(key) { const account = getAccounts()[key]; if (!account) return; const balances = getMap('arcanaBalances'); const coinsForAccount = Number(balances[key] ?? account.coins ?? 0); const owned = Array.from(new Set(['apprentice', ...(account.wizards || []), ...(getMap('arcanaOwned')[key] || [])])); accountUi.name.textContent = account.nick; accountUi.coins.textContent = `MONETY: ${coinsForAccount}`; accountUi.characters.textContent = `POSTACIE: ${owned.map(id => wizards[id]?.name || id).join(', ')}`; accountUi.delete.disabled = OWNER_NICKS.includes(key); accountPendingDelete = key; accountUi.details.classList.remove('hidden'); }
 function requestAccountDelete() { if (!accountPendingDelete || OWNER_NICKS.includes(accountPendingDelete)) return; accountUi.confirm.classList.remove('hidden'); }
-function deleteAccountConfirmed() { const key = accountPendingDelete; const accounts = getAccounts(); if (!key || OWNER_NICKS.includes(key) || !accounts[key]) { accountUi.confirm.classList.add('hidden'); return; } const nick = accounts[key].nick; delete accounts[key]; localStorage.setItem('arcanaAccounts', JSON.stringify(accounts)); ['arcanaBans', 'arcanaBalances', 'arcanaOwned', 'arcanaSelectedWizards', 'arcanaKeychains', 'arcanaEquipped', 'arcanaKeychainLevels', 'arcanaDropEnabled', 'arcanaDropCharm', 'arcanaRejectFriendRequests', 'arcanaAvatars', 'arcanaMatchBlocked', 'arcanaPlayerData', 'arcanaSkins', 'arcanaEquippedSkin'].forEach(name => { const map = getMap(name); delete map[key]; saveMap(name, map); }); ['arcanaFriends', 'arcanaFriendRequests'].forEach(name => { const map = getMap(name); delete map[key]; Object.keys(map).forEach(owner => { map[owner] = (map[owner] || []).filter(friend => friend.toLowerCase() !== key); }); saveMap(name, map); }); accountUi.confirm.classList.add('hidden'); accountUi.details.classList.add('hidden'); accountPendingDelete = ''; updateAccountDirectory(); if (key === currentUser.toLowerCase()) logoutAccount(); else setToast(`USUNIĘTO KONTO ${nick}`); }
-function clearNewProgress(key) { [['arcanaHats', []], ['arcanaHatLevels', {}], ['arcanaEquippedHat', ''], ['arcanaWizardWins', {}], ['arcanaSelectedTitle', ''], ['arcanaPlayerData', {}], ['arcanaSkins', []], ['arcanaEquippedSkin', '']].forEach(([name, empty]) => { const map = getMap(name); map[key] = empty; saveMap(name, map); }); }
+function deleteAccountConfirmed() { const key = accountPendingDelete; const accounts = getAccounts(); if (!key || OWNER_NICKS.includes(key) || !accounts[key]) { accountUi.confirm.classList.add('hidden'); return; } const nick = accounts[key].nick; delete accounts[key]; localStorage.setItem('arcanaAccounts', JSON.stringify(accounts)); ['arcanaBans', 'arcanaBalances', 'arcanaOwned', 'arcanaSelectedWizards', 'arcanaKeychains', 'arcanaEquipped', 'arcanaKeychainLevels', 'arcanaDropEnabled', 'arcanaDropCharm', 'arcanaRejectFriendRequests', 'arcanaAvatars', 'arcanaMatchBlocked', 'arcanaPlayerData', 'arcanaSkins', 'arcanaEquippedSkin', 'arcanaAchievements'].forEach(name => { const map = getMap(name); delete map[key]; saveMap(name, map); }); ['arcanaFriends', 'arcanaFriendRequests'].forEach(name => { const map = getMap(name); delete map[key]; Object.keys(map).forEach(owner => { map[owner] = (map[owner] || []).filter(friend => friend.toLowerCase() !== key); }); saveMap(name, map); }); accountUi.confirm.classList.add('hidden'); accountUi.details.classList.add('hidden'); accountPendingDelete = ''; updateAccountDirectory(); if (key === currentUser.toLowerCase()) logoutAccount(); else setToast(`USUNIĘTO KONTO ${nick}`); }
+function clearNewProgress(key) { [['arcanaHats', []], ['arcanaHatLevels', {}], ['arcanaEquippedHat', ''], ['arcanaWizardWins', {}], ['arcanaSelectedTitle', ''], ['arcanaPlayerData', {}], ['arcanaSkins', []], ['arcanaEquippedSkin', ''], ['arcanaAchievements', { duels: 0, wins: 0, losses: 0, earned: [] }]].forEach(([name, empty]) => { const map = getMap(name); map[key] = empty; saveMap(name, map); }); }
 const originalDeleteAccountConfirmed = deleteAccountConfirmed;
 deleteAccountConfirmed = function () { const key = accountPendingDelete; if (key && !OWNER_NICKS.includes(key) && getAccounts()[key]) clearNewProgress(key); originalDeleteAccountConfirmed(); };
 function saveAvatar() { if (!currentUser) return; const avatars = getMap('arcanaAvatars'); avatars[currentUser.toLowerCase()] = profileUi.editor.toDataURL('image/png'); saveMap('arcanaAvatars', avatars); drawAvatar(profileUi.avatar, avatars[currentUser.toLowerCase()], currentUser); setToast('AVATAR ZAPISANY'); }
@@ -428,7 +492,7 @@ function clearLocalAccountProgress(key) {
     'arcanaEquipped', 'arcanaKeychainLevels', 'arcanaDropEnabled', 'arcanaDropCharm', 'arcanaRejectFriendRequests',
     'arcanaAvatars', 'arcanaMatchBlocked', 'arcanaHats', 'arcanaHatLevels',
     'arcanaEquippedHat', 'arcanaWizardWins', 'arcanaSelectedTitle', 'arcanaFriends',
-    'arcanaFriendRequests', 'arcanaBans', 'arcanaPlayerData', 'arcanaSkins', 'arcanaEquippedSkin'
+    'arcanaFriendRequests', 'arcanaBans', 'arcanaPlayerData', 'arcanaSkins', 'arcanaEquippedSkin', 'arcanaAchievements'
   ].forEach(name => {
     const map = getMap(name);
     delete map[key];
@@ -583,15 +647,46 @@ const botProfiles = [
 ];
 const news = { new: ['ILUZJONER // NOWA POSTAĆ'], changed: ['TRYBY BOTÓW // WIĘKSZE NAGRODY ZA TRUDNIEJSZE WALKI'], removed: [] };
 const matchCodeInput = document.getElementById('matchCode');
+const arenaDefinitions = {
+  sanctum: { description: 'KLASYCZNA ARENA BEZ PRZESZKÓD', colors: ['#4a3164', '#1d294b', '#0a1227'], ring: 'rgba(241,195,120,.45)', obstacle: '#73e1dd', obstacles: [] },
+  crystal: { description: 'CENTRALNY KRYSZTAŁ BLOKUJE RUCH I ZAKLĘCIA', colors: ['#164967', '#112d48', '#071526'], ring: 'rgba(115,225,221,.55)', obstacle: '#73e1dd', obstacles: [{ x: .465, y: .43, w: .07, h: .19 }] },
+  ruins: { description: 'STARE KOLUMNY DAJĄ OSŁONĘ PRZED POCISKAMI', colors: ['#65513a', '#342c35', '#10121e'], ring: 'rgba(255,176,75,.48)', obstacle: '#d3a76a', obstacles: [{ x: .36, y: .44, w: .07, h: .13 }, { x: .57, y: .44, w: .07, h: .13 }, { x: .36, y: .67, w: .07, h: .13 }, { x: .57, y: .67, w: .07, h: .13 }] }
+};
+const storedArenaId = localStorage.getItem('arcanaArena');
+let selectedArenaId = Object.hasOwn(arenaDefinitions, storedArenaId) ? storedArenaId : 'sanctum';
+let currentArenaId = selectedArenaId;
+const arenaSelect = document.getElementById('arenaSelect');
+const arenaDescription = document.getElementById('arenaDescription');
+arenaSelect.value = selectedArenaId;
+arenaDescription.textContent = arenaDefinitions[selectedArenaId].description;
+arenaSelect.addEventListener('change', () => {
+  if (!Object.hasOwn(arenaDefinitions, arenaSelect.value)) {
+    arenaSelect.value = selectedArenaId;
+    return;
+  }
+  selectedArenaId = arenaSelect.value;
+  currentArenaId = selectedArenaId;
+  arenaDescription.textContent = arenaDefinitions[selectedArenaId].description;
+  localStorage.setItem('arcanaArena', selectedArenaId);
+});
 const randomQueueButton = document.createElement('button');
 const modeSelectButton = document.getElementById('modeSelectButton');
 const modeOptions = document.getElementById('modeOptions');
 const playButton = document.getElementById('playButton');
 let selectedGameMode = 'bot', rankedGameActive = false;
 const groupInviteUi = { modal: document.getElementById('groupInviteModal'), text: document.getElementById('groupInviteText'), accept: document.getElementById('acceptGroupInvite'), reject: document.getElementById('rejectGroupInvite'), status: document.getElementById('groupStatus') };
+const activeMatchesUi = {
+  modal: document.getElementById('activeMatchesModal'),
+  close: document.getElementById('activeMatchesClose'),
+  refresh: document.getElementById('activeMatchesRefresh'),
+  status: document.getElementById('activeMatchesStatus'),
+  list: document.getElementById('activeMatchesList')
+};
 let matchRoomKey = '';
 let matchSocket = null, onlineMatch = false, lastNetworkSync = 0, spectatorMode = false;
 let groupId = '', groupMembers = [], pendingGroupInvite = null, teamId = '', randomQueued = false, queueMatchType = '1v1';
+let onlineFriends = new Set();
+let activeMatchPollTimer = 0;
 let coins = Number(localStorage.getItem('arcanaCoins') || 0), selectedWizard = localStorage.getItem('arcanaWizard') || 'apprentice', viewedWizard = 'apprentice';
 let W = 0, H = 0, running = false, last = 0, score = 0, mode = 'bot', joined = false, toastClock = 0, ownedOnly = false, deviceMode = '', joystickPointer = null, gameStartToken = 0, teleportTargeting = false;
 let previewPreviousWizard = '';
@@ -604,6 +699,32 @@ const remotePlayers = new Map();
 let reportedEliminations = new Set();
 let spells = [], particles = [], stars = [], cloneBodies = [];
 function resize() { const previousW = W, previousH = H; W = canvas.width = innerWidth * devicePixelRatio; H = canvas.height = innerHeight * devicePixelRatio; canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px'; ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); W = innerWidth; H = innerHeight; if (previousW && previousH) { [p1, p2, ...cloneBodies, ...spells, ...particles].forEach(item => { if (Number.isFinite(item.x)) item.x *= W / previousW; if (Number.isFinite(item.y)) item.y *= H / previousH; if (Number.isFinite(item.vx)) item.vx *= W / previousW; if (Number.isFinite(item.vy)) item.vy *= H / previousH; }); } stars = Array.from({ length: 90 }, () => ({ x: Math.random() * W, y: Math.random() * H, r: Math.random() * 2, a: .25 + Math.random() * .65 })); }
+function getArenaObstacles() { return (arenaDefinitions[currentArenaId] || arenaDefinitions.sanctum).obstacles.map(obstacle => ({ x: obstacle.x * W, y: obstacle.y * H, w: obstacle.w * W, h: obstacle.h * H })); }
+function isArenaPositionBlocked(x, y, radius = 0) { return getArenaObstacles().some(obstacle => { const closestX = Math.max(obstacle.x, Math.min(x, obstacle.x + obstacle.w)); const closestY = Math.max(obstacle.y, Math.min(y, obstacle.y + obstacle.h)); return Math.hypot(x - closestX, y - closestY) < radius; }); }
+function resolveArenaPosition(entity, radius = 23) {
+  for (const obstacle of getArenaObstacles()) {
+    const closestX = Math.max(obstacle.x, Math.min(entity.x, obstacle.x + obstacle.w));
+    const closestY = Math.max(obstacle.y, Math.min(entity.y, obstacle.y + obstacle.h));
+    let dx = entity.x - closestX;
+    let dy = entity.y - closestY;
+    const distance = Math.hypot(dx, dy);
+    if (distance >= radius) continue;
+    if (distance < .001) {
+      const edges = [
+        { distance: entity.x - obstacle.x, x: obstacle.x - radius, y: entity.y },
+        { distance: obstacle.x + obstacle.w - entity.x, x: obstacle.x + obstacle.w + radius, y: entity.y },
+        { distance: entity.y - obstacle.y, x: entity.x, y: obstacle.y - radius },
+        { distance: obstacle.y + obstacle.h - entity.y, x: entity.x, y: obstacle.y + obstacle.h + radius }
+      ].sort((left, right) => left.distance - right.distance);
+      entity.x = edges[0].x;
+      entity.y = edges[0].y;
+      continue;
+    }
+    const push = radius - distance;
+    entity.x += dx / distance * push;
+    entity.y += dy / distance * push;
+  }
+}
 function createLocalBot(profile, teamId, index) { const wizard = wizards[profile.wizardId] || wizards.apprentice; return { nick: `BOT-${index + 1}`, botId: teamId === 'bot-team' ? `bot-${index + 1}` : '', wizardId: profile.wizardId, teamId, x: teamId === 'bot-team' ? W * (.73 + index * .06) : W * (.45 - index * .05), y: H * (.45 + index * .12), hp: wizard.hp, maxHp: wizard.hp, mana: 100, damage: wizard.damage, damageReduction: 0, clones: [], color: teamId === 'bot-team' ? '#ef7693' : '#ffb04b', accent: teamId === 'bot-team' ? '#ffe0e9' : '#fff0bd', face: teamId === 'bot-team' ? -1 : 1, cooldown: 0, botSpeed: 1 + profile.difficulty * .08 }; }
 function reset() { const wizard = wizards[selectedWizard]; const botWizard = wizards[activeBotProfile.wizardId] || wizards.apprentice; score = 0; spells = []; particles = []; cloneBodies = []; botPlayers = []; reportedEliminations = new Set(); p1.stunTimer = 0; p1.knockbackTimer = 0; p1.x = W * .27; p1.y = H * .59; p1.maxHp = wizard.hp + getHealthBonus(wizard.hp); p1.hp = p1.maxHp; p1.mana = 100; p1.damage = wizard.damage; p1.damageReduction = getDamageReduction(); p1.spellCooldown = wizard.cooldown; p1.abilityCooldown = 0; p1.clones = 0; p1.cooldown = 0; p1.shield = 0; p1.shieldUsed = false; p1.invisible = false; p1.invisibleTimer = 0; p2.stunTimer = 0; p2.knockbackTimer = 0; p2.x = W * .73; p2.y = H * .59; p2.maxHp = botWizard.hp; p2.hp = p2.maxHp; p2.mana = 100; p2.damage = botWizard.damage; p2.damageReduction = botWizard.damageReduction || 0; p2.clones = []; p2.cooldown = 0; p2.teamId = 'bot-team'; p2.botId = 'bot-1'; p2.botSpeed = 1 + activeBotProfile.difficulty * .08; const botCount = mode === 'bot-one-two' ? 2 : mode === 'bot-one-three' ? 3 : mode === 'bot-two-two' ? 2 : 1; for (let index = 1; index < botCount; index++) botPlayers.push(createLocalBot(botProfiles[(activeBotProfile.difficulty + index) % botProfiles.length], 'bot-team', index)); if (mode === 'bot-two-two') botPlayers.push(createLocalBot(botProfiles[0], 'player-team', 0)); updateUI(); }
 const resetForMode = reset;
@@ -612,7 +733,7 @@ function getMatchCode() { return matchCodeInput.value.trim().toUpperCase().repla
 function sendNetwork(message) { if (matchSocket?.readyState === WebSocket.OPEN) matchSocket.send(JSON.stringify(message)); }
 function recordElimination(target) { if (reportedEliminations.has(target)) return; reportedEliminations.add(target); if (onlineMatch && target.nick) sendNetwork({ type: 'kill', targetNick: target.nick }); else if (mode.startsWith('bot') && target.teamId === 'bot-team' && target.botId) sendNetwork({ type: 'career-bot-kill', targetId: target.botId }); }
 function leaveMatchConnection() { if (matchSocket) { sendNetwork({ type: randomQueued ? 'queue-cancel' : 'leave-room' }); matchSocket.close(); matchSocket = null; } randomQueued = false; onlineMatch = false; joined = false; running = false; spectatorMode = false; remotePlayers.clear(); ui.start.classList.remove('hidden'); updateDeviceControls(); }
-function handleNetworkMessage(message) { if (message.type === 'waiting') { ui.join.textContent = `CZEKANIE NA GRACZA // KOD ${message.code}`; return; } if (message.type === 'matched') { onlineMatch = true; joined = true; opponentProfile = message.opponent || {}; mode = 'player'; matchRewardGranted = false; ui.join.textContent = 'PRZECIWNIK ZNALEZIONY // START'; if (!running) startGame('player'); return; } if (message.type === 'state') { p2.x = (1 - message.x) * W; p2.y = message.y * H; p2.hp = message.hp; p2.maxHp = message.maxHp || 100; p2.mana = message.mana; p2.invisible = message.invisible; p2.damageReduction = message.damageReduction || 0; p2.reflectShield = message.reflectShield || 0; p2.clones = (message.clones || []).map(clone => ({ x: (1 - clone.x) * W, y: clone.y * H, slot: clone.slot })); return; } if (message.type === 'spell') { const spell = message.spell; if (p1.reflectShield > 0) { const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x); const reflected = { ...spell, x: p1.x, y: p1.y, vx: Math.cos(angle) * 520, vy: Math.sin(angle) * 520, life: 1.5, owner: p1 }; spells.push(reflected); sendNetwork({ type: 'reflect', id: spell.id, reflector: currentUser, spell: { ...reflected, x: reflected.x / W, y: reflected.y / H, vx: reflected.vx / W, vy: reflected.vy / H } }); return; } spells.push({ ...spell, x: (1 - spell.x) * W, y: spell.y * H, vx: -spell.vx * W, vy: spell.vy * H, owner: p2 }); return; } if (message.type === 'reflect') { spells.forEach(spell => { if (spell.id === message.id) spell.life = 0; }); const spell = message.spell; spells.push({ ...spell, x: (1 - spell.x) * W, y: spell.y * H, vx: -spell.vx * W, vy: spell.vy * H, owner: message.reflector?.toLowerCase() === currentUser.toLowerCase() ? p1 : p2 }); return; } if (message.type === 'damage') { p1.hp -= message.amount; if (p1.hp <= 0) endGame('GRACZ 2'); return; } if (message.type === 'round-ended') { const won = message.winnerNick?.toLowerCase() === currentUser.toLowerCase(); if (won && !matchRewardGranted && opponentProfile.dropEnabled && keychains[opponentProfile.dropCharm]) { grantKeychain(opponentProfile.dropCharm); matchRewardGranted = true; setToast(`ZDOBYWASZ BRELOCZEK: ${keychains[opponentProfile.dropCharm].name}`); } if (running && !won) { coins = Math.max(0, coins - 50); persistCoins(); ui.result.textContent = 'PRZEGRAŁEŚ!'; ui.result.classList.remove('hidden'); ui.result.classList.add('loss'); } onlineMatch = false; joined = false; running = false; ui.start.classList.remove('hidden'); ui.join.textContent = 'RUNDA ZAKOŃCZONA // DOŁĄCZ PONOWNIE KODEM'; updateDeviceControls(); if (matchSocket) matchSocket.close(); return; } if (message.type === 'opponent-left') { onlineMatch = false; joined = false; running = false; ui.start.classList.remove('hidden'); ui.join.textContent = 'PRZECIWNIK OPUŚCIŁ GRĘ'; updateDeviceControls(); setToast('PRZECIWNIK OPUŚCIŁ GRĘ'); } }
+function handleNetworkMessage(message) { if (message.type === 'waiting') { ui.join.textContent = `CZEKANIE NA GRACZA // KOD ${message.code}`; return; } if (message.type === 'matched') { onlineMatch = true; joined = true; opponentProfile = message.opponent || {}; mode = 'player'; matchRewardGranted = false; ui.join.textContent = 'PRZECIWNIK ZNALEZIONY // START'; if (!running) startGame('player'); return; } if (message.type === 'state') { p2.x = (1 - message.x) * W; p2.y = message.y * H; p2.hp = message.hp; p2.maxHp = message.maxHp || 100; p2.mana = message.mana; p2.invisible = message.invisible; p2.damageReduction = message.damageReduction || 0; p2.reflectShield = message.reflectShield || 0; p2.clones = (message.clones || []).map(clone => ({ x: (1 - clone.x) * W, y: clone.y * H, slot: clone.slot })); return; } if (message.type === 'spell') { const spell = message.spell; if (p1.reflectShield > 0) { const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x); const reflected = { ...spell, x: p1.x, y: p1.y, vx: Math.cos(angle) * 520, vy: Math.sin(angle) * 520, life: 1.5, owner: p1 }; spells.push(reflected); sendNetwork({ type: 'reflect', id: spell.id, reflector: currentUser, spell: { ...reflected, x: reflected.x / W, y: reflected.y / H, vx: reflected.vx / W, vy: reflected.vy / H } }); return; } spells.push({ ...spell, x: (1 - spell.x) * W, y: spell.y * H, vx: -spell.vx * W, vy: spell.vy * H, owner: p2 }); return; } if (message.type === 'reflect') { spells.forEach(spell => { if (spell.id === message.id) spell.life = 0; }); const spell = message.spell; spells.push({ ...spell, x: (1 - spell.x) * W, y: spell.y * H, vx: -spell.vx * W, vy: spell.vy * H, owner: message.reflector?.toLowerCase() === currentUser.toLowerCase() ? p1 : p2 }); return; } if (message.type === 'damage') { p1.hp -= message.amount; if (p1.hp <= 0) endGame('GRACZ 2'); return; } if (message.type === 'round-ended') { const won = message.winnerNick?.toLowerCase() === currentUser.toLowerCase(); if (won && !matchRewardGranted && opponentProfile.dropEnabled && keychains[opponentProfile.dropCharm]) { grantKeychain(opponentProfile.dropCharm); matchRewardGranted = true; setToast(`ZDOBYWASZ BRELOCZEK: ${keychains[opponentProfile.dropCharm].name}`); } if (running && !won) { coins = Math.max(0, coins - 50); persistCoins(); ui.result.textContent = 'PRZEGRAŁEŚ!'; ui.result.classList.remove('hidden'); ui.result.classList.add('loss'); updateAchievements({ duels: 1, losses: 1 }); } onlineMatch = false; joined = false; running = false; ui.start.classList.remove('hidden'); ui.join.textContent = 'RUNDA ZAKOŃCZONA // DOŁĄCZ PONOWNIE KODEM'; updateDeviceControls(); if (matchSocket) matchSocket.close(); return; } if (message.type === 'opponent-left') { onlineMatch = false; joined = false; running = false; ui.start.classList.remove('hidden'); ui.join.textContent = 'PRZECIWNIK OPUŚCIŁ GRĘ'; updateDeviceControls(); setToast('PRZECIWNIK OPUŚCIŁ GRĘ'); } }
 function connectMatchSocket(onReady = () => {}) {
   if (matchSocket?.readyState === WebSocket.OPEN) { onReady(); return; }
   if (matchSocket?.readyState === WebSocket.CONNECTING) { matchSocket.addEventListener('open', onReady, { once: true }); return; }
@@ -640,10 +761,64 @@ function connectMatchSocket(onReady = () => {}) {
     }
   });
 }
-function startCodeMatch() { const code = getMatchCode(); if (!code || !currentUser) { setToast('WPISZ KOD LUB WYBIERZ LOSOWĄ GRĘ'); return; } if (getMap('arcanaMatchBlocked')[currentUser.toLowerCase()]) { setToast('DOPASOWANIE ZABLOKOWANE // WYLOGUJ SIĘ POPRAWNIE'); return; } if (onlineMatch || randomQueued) { setToast('JUŻ SZUKASZ GRACZA'); return; } mode = 'player'; joined = false; ui.join.textContent = 'ŁĄCZENIE Z SERWEREM...'; connectMatchSocket(() => sendNetwork({ type: 'join', code, nick: currentUser, profile: getProfileDrop() })); }
+function startCodeMatch() { const code = getMatchCode(); if (!code || !currentUser) { setToast('WPISZ KOD LUB WYBIERZ LOSOWĄ GRĘ'); return; } if (getMap('arcanaMatchBlocked')[currentUser.toLowerCase()]) { setToast('DOPASOWANIE ZABLOKOWANE // WYLOGUJ SIĘ POPRAWNIE'); return; } if (onlineMatch || randomQueued) { setToast('JUŻ SZUKASZ GRACZA'); return; } mode = 'player'; joined = false; ui.join.textContent = 'ŁĄCZENIE Z SERWEREM...'; connectMatchSocket(() => sendNetwork({ type: 'join', code, nick: currentUser, profile: getProfileDrop(), arenaId: selectedArenaId })); }
+function startSpectatorMatch() {
+  if (!currentUser) { setToast('ZALOGUJ SIĘ, ABY OBSERWOWAĆ MECZ'); return; }
+  if (onlineMatch || randomQueued || running) { setToast('ZAKOŃCZ OBECNY MECZ PRZED OBSERWACJĄ'); return; }
+  activeMatchesUi.modal.classList.remove('hidden');
+  requestActiveMatches();
+  clearInterval(activeMatchPollTimer);
+  activeMatchPollTimer = setInterval(() => {
+    if (!activeMatchesUi.modal.classList.contains('hidden')) requestActiveMatches();
+  }, 5000);
+}
+function requestActiveMatches() {
+  activeMatchesUi.status.textContent = 'ŁADOWANIE MECZÓW...';
+  connectMatchSocket(() => sendNetwork({ type: 'active-matches' }));
+}
+function renderActiveMatches(matches) {
+  activeMatchesUi.list.replaceChildren();
+  if (!matches.length) {
+    activeMatchesUi.status.textContent = 'BRAK AKTYWNYCH MECZÓW DO OGLĄDANIA';
+    return;
+  }
+  activeMatchesUi.status.textContent = `ZNALEZIONO MECZE: ${matches.length}`;
+  matches.forEach(match => {
+    const card = document.createElement('div');
+    card.className = 'active-match-card';
+    const info = document.createElement('div');
+    info.className = 'active-match-info';
+    const players = document.createElement('strong');
+    players.className = 'active-match-players';
+    players.textContent = match.players.join(' vs ') || 'POJEDYNEK';
+    const details = document.createElement('span');
+    details.className = 'active-match-details';
+    const arenaName = ({ sanctum: 'RUNICZNY KRĄG', crystal: 'KRYSZTAŁOWA JASKINIA', ruins: 'STARE RUINY' })[match.arenaId] || 'RUNICZNY KRĄG';
+    details.textContent = `${String(match.matchType || '1v1').toUpperCase()} // ${arenaName}${match.ranked ? ' // RANKINGOWY' : ''} // WIDZÓW: ${Number(match.spectators) || 0}`;
+    const watch = document.createElement('button');
+    watch.type = 'button';
+    watch.className = 'active-match-watch';
+    watch.textContent = 'OBSERWUJ';
+    watch.addEventListener('click', () => {
+      if (onlineMatch || randomQueued || running) {
+        setToast('ZAKOŃCZ OBECNY MECZ PRZED OBSERWACJĄ');
+        return;
+      }
+      clearInterval(activeMatchPollTimer);
+      mode = 'spectator';
+      activeMatchesUi.status.textContent = 'DOŁĄCZANIE DO MECZU...';
+      connectMatchSocket(() => {
+        sendNetwork({ type: 'spectate-match', matchId: String(match.id) });
+      });
+    });
+    info.append(players, details);
+    card.append(info, watch);
+    activeMatchesUi.list.append(card);
+  });
+}
 function startTeamQueue(matchType) { queueMatchType = matchType; if (randomQueued) { sendNetwork({ type: 'queue-cancel' }); randomQueued = false; } toggleRandomQueue(); }
-function startRankedQueue() { if (!currentUser || onlineMatch) return; if (randomQueued) { setToast('JUŻ SZUKASZ GRACZA'); return; } if (getMap('arcanaMatchBlocked')[currentUser.toLowerCase()]) { setToast('DOPASOWANIE ZABLOKOWANE'); return; } if (groupId && groupMembers[0]?.toLowerCase() !== currentUser.toLowerCase()) { setToast('LIDER GRUPY URUCHAMIA DOPASOWYWANIE'); return; } const partySize = groupId ? groupMembers.length : 1; if (partySize !== 3) { setToast('RANKING 3 NA 3 // ZBIERZ PEŁNĄ DRUŻYNĘ TRZECH GRACZY'); return; } rankedGameActive = true; queueMatchType = '3v3'; randomQueued = true; mode = 'player'; ui.join.textContent = 'RANKING 3 NA 3 // SZUKANIE DRUŻYNY'; connectMatchSocket(() => { if (randomQueued) sendNetwork({ type: 'queue-random', matchType: '3v3', ranked: true, profile: getProfileDrop() }); }); }
-function toggleRandomQueue() { if (!currentUser || onlineMatch) return; if (randomQueued) { randomQueued = false; sendNetwork({ type: 'queue-cancel' }); randomQueueButton.textContent = 'LOSOWA GRA →'; ui.join.textContent = 'ANULOWANO KOLEJKĘ'; return; } if (getMap('arcanaMatchBlocked')[currentUser.toLowerCase()]) { setToast('DOPASOWANIE ZABLOKOWANE'); return; } if (groupId && groupMembers[0]?.toLowerCase() !== currentUser.toLowerCase()) { setToast('LIDER GRUPY URUCHAMIA DOPASOWYWANIE'); return; } randomQueued = true; mode = 'player'; ui.join.textContent = `SZUKANIE MECZU ${queueMatchType.toUpperCase()}...`; connectMatchSocket(() => { if (randomQueued) sendNetwork({ type: 'queue-random', matchType: queueMatchType, profile: getProfileDrop() }); }); randomQueueButton.textContent = 'ANULUJ KOLEJKĘ'; }
+function startRankedQueue() { if (!currentUser || onlineMatch) return; if (randomQueued) { setToast('JUŻ SZUKASZ GRACZA'); return; } if (getMap('arcanaMatchBlocked')[currentUser.toLowerCase()]) { setToast('DOPASOWANIE ZABLOKOWANE'); return; } if (groupId && groupMembers[0]?.toLowerCase() !== currentUser.toLowerCase()) { setToast('LIDER GRUPY URUCHAMIA DOPASOWYWANIE'); return; } const partySize = groupId ? groupMembers.length : 1; if (partySize !== 3) { setToast('RANKING 3 NA 3 // ZBIERZ PEŁNĄ DRUŻYNĘ TRZECH GRACZY'); return; } rankedGameActive = true; queueMatchType = '3v3'; randomQueued = true; mode = 'player'; ui.join.textContent = 'RANKING 3 NA 3 // SZUKANIE DRUŻYNY'; connectMatchSocket(() => { if (randomQueued) sendNetwork({ type: 'queue-random', matchType: '3v3', ranked: true, profile: getProfileDrop(), arenaId: selectedArenaId }); }); }
+function toggleRandomQueue() { if (!currentUser || onlineMatch) return; if (randomQueued) { randomQueued = false; sendNetwork({ type: 'queue-cancel' }); randomQueueButton.textContent = 'LOSOWA GRA →'; ui.join.textContent = 'ANULOWANO KOLEJKĘ'; return; } if (getMap('arcanaMatchBlocked')[currentUser.toLowerCase()]) { setToast('DOPASOWANIE ZABLOKOWANE'); return; } if (groupId && groupMembers[0]?.toLowerCase() !== currentUser.toLowerCase()) { setToast('LIDER GRUPY URUCHAMIA DOPASOWYWANIE'); return; } randomQueued = true; mode = 'player'; ui.join.textContent = `SZUKANIE MECZU ${queueMatchType.toUpperCase()}...`; connectMatchSocket(() => { if (randomQueued) sendNetwork({ type: 'queue-random', matchType: queueMatchType, profile: getProfileDrop(), arenaId: selectedArenaId }); }); randomQueueButton.textContent = 'ANULUJ KOLEJKĘ'; }
 function syncNetworkState() {
   const now = performance.now();
   if (!onlineMatch || now - lastNetworkSync < 50) return;
@@ -661,6 +836,8 @@ function syncNetworkState() {
   });
 }
 function startGame(selectedMode) { mode = selectedMode; if (mode === 'player' && !joined) { ui.join.textContent = 'NACISNIJ ENTER, ABY DOLACZYC GRACZEM 2'; return; } if (mode.startsWith('bot')) activeBotProfile = botProfiles[Math.floor(Math.random() * botProfiles.length)]; const startToken = ++gameStartToken; reset(); running = false; ui.result.classList.add('hidden'); ui.start.classList.add('hidden'); const wizard = wizards[selectedWizard]; ui.revealName.textContent = wizard.name; ui.revealMage.textContent = wizard.name.slice(0, 1); ui.revealPower.textContent = wizard.abilityType === 'illusion' ? `NIEWIDZIALNOŚĆ // ${wizard.invisibilityDuration} SEKUND // ODNOWIENIE ${wizard.abilityCooldown} SEKUND` : wizard.abilityType ? `UMIEJĘTNOŚĆ // ${Math.round(wizard.abilityDamage * 100)}% HP // CO ${wizard.abilityCooldown} SEK` : wizard.reflect ? `ODBICIE POCISKÓW // CO ${wizard.abilityCooldown} SEK` : wizard.heal ? `LECZENIE ${wizard.heal} HP // CO ${wizard.abilityCooldown} SEK` : wizard.maxClones ? `MAKSYMALNIE ${wizard.maxClones} KLONÓW` : wizard.shield ? 'TARCZA // REDUKCJA OBRAŻEŃ' : `MOC ZAKLĘCIA // ${wizard.damage} OBRAŻEŃ`; ui.reveal.classList.remove('hidden'); ui.status.textContent = 'PREPARING DUEL'; ui.event.textContent = 'CHOOSE YOUR SPELL'; ui.rival.textContent = mode.startsWith('bot') ? wizards[activeBotProfile.wizardId].name : 'PLAYER 2'; setTimeout(() => { if (startToken !== gameStartToken || !ui.start.classList.contains('hidden')) return; ui.reveal.classList.add('hidden'); running = true; updateDeviceControls(); ui.status.textContent = 'DUEL SYSTEMS ACTIVE'; ui.event.textContent = mode.startsWith('bot') ? 'THE BOT HAS ENTERED THE CIRCLE' : 'TWO MAGES // ONE DESTINY'; }, 1800); }
+const startGameWithArena = startGame;
+startGame = function (selectedMode) { if (selectedMode.startsWith('bot')) currentArenaId = selectedArenaId; startGameWithArena(selectedMode); };
 const resetWithAbilityState = reset;
 reset = function () { resetWithAbilityState(); p1.secondaryAbilityCooldown = 0; p1.swordSwing = 0; p1.swordAngle = undefined; teleportTargeting = false; };
 const originalStartGame = startGame;
@@ -668,7 +845,7 @@ startGame = function (selectedMode) { matchWinRecorded = false; originalStartGam
 const startGameWithPreviewLabel = startGame;
 startGame = function (selectedMode) { startGameWithPreviewLabel(selectedMode); if (selectedMode.startsWith('bot') && currentUser) connectMatchSocket(() => sendNetwork({ type: 'bot-match-start', mode: selectedMode })); if (selectedMode === 'preview' && !ui.reveal.classList.contains('hidden')) { document.getElementById('matchRivalWizard').textContent = 'BOT'; document.getElementById('matchRivalNick').textContent = '100 HP // NIE ATAKUJE'; } };
 const originalEndGame = endGame;
-endGame = function (winner) { const wasRunning = running; const wasRanked = rankedGameActive; if (wasRunning && mode.startsWith('bot')) sendNetwork({ type: 'bot-match-end' }); originalEndGame(winner); if (wasRunning && winner === 'GRACZ 1') recordWizardWin(); if (wasRunning && !wasRanked) rankedGameActive = false; };
+endGame = function (winner) { const wasRunning = running; const wasRanked = rankedGameActive; if (wasRunning && mode.startsWith('bot')) sendNetwork({ type: 'bot-match-end' }); originalEndGame(winner); if (wasRunning && winner === 'GRACZ 1') recordWizardWin(); else if (wasRunning) updateAchievements({ duels: 1, losses: 1 }); if (wasRunning && !wasRanked) rankedGameActive = false; };
 function joinPlayer() { if (mode === 'player' && !joined) { joined = true; ui.join.textContent = 'GRACZ 2 DOLACZYL // NACISNIJ ENTER'; setToast('GRACZ 2 DOLACZYL'); } }
 function endGame(winner) { if (!running) return; running = false; const wasOnline = onlineMatch; const playerWon = winner === 'GRACZ 1'; if (wasOnline && playerWon) sendNetwork({ type: 'game-over', winnerNick: currentUser, winnerTeamId: teamId }); if (wasOnline) { onlineMatch = false; joined = false; } const baseReward = mode.startsWith('bot') ? activeBotProfile.reward : 100; const reward = window.applyMoneyMultiplier ? window.applyMoneyMultiplier(baseReward) : baseReward; if (playerWon) { coins += reward; persistCoins(); setToast(`+${reward} MONET ZA ZWYCIĘSTWO`); } else { coins = Math.max(0, coins - 50); persistCoins(); setToast('-50 MONET ZA PRZEGRANĄ'); } ui.result.textContent = playerWon ? 'WYGRAŁEŚ!' : 'PRZEGRAŁEŚ!'; ui.result.classList.remove('hidden'); ui.result.classList.toggle('win', playerWon); ui.start.classList.remove('hidden'); ui.join.textContent = wasOnline ? 'RUNDA ZAKOŃCZONA // WPISZ KOD, ABY DOŁĄCZYĆ PONOWNIE' : `${winner} WYGRYWA // NAGRODA ${playerWon ? reward : 0} MONET`; ui.status.textContent = 'DUEL COMPLETE'; updateDeviceControls(); updateShop(); }
 const finishGameWithPreview = endGame;
@@ -683,7 +860,14 @@ function startWizardTest(id) { if (!wizards[id]) return; previewPreviousWizard =
 function exitWizardTest() { if (mode !== 'preview') return; gameStartToken += 1; running = false; document.getElementById('previewExitButton').classList.add('hidden'); selectedWizard = previewPreviousWizard || 'apprentice'; previewPreviousWizard = ''; ui.result.classList.add('hidden'); ui.start.classList.remove('hidden'); ui.shop.classList.remove('hidden'); updateShop(); openWizard(viewedWizard); updateDeviceControls(); }
 document.getElementById('testWizardButton').addEventListener('click', () => startWizardTest(viewedWizard));
 document.getElementById('previewExitButton').addEventListener('click', exitWizardTest);
-function move(m, dx, dy, dt) { if (m.hp <= 0) return; const speed = m === p1 ? (wizards[selectedWizard].speed || 1) : (m.botSpeed || 1); m.x = Math.max(40, Math.min(W - 40, m.x + dx * 230 * speed * dt)); m.y = Math.max(H * .24, Math.min(H * .82, m.y + dy * 180 * speed * dt)); }
+document.getElementById('spectatorExitButton').addEventListener('click', () => {
+  leaveMatchConnection();
+  document.getElementById('spectatorExitButton').classList.add('hidden');
+  ui.status.textContent = 'ALL SYSTEMS NOMINAL';
+  ui.event.textContent = 'CHOOSE YOUR OPPONENT';
+  setToast('OPUSZCZONO OBSERWACJĘ');
+});
+function move(m, dx, dy, dt) { if (m.hp <= 0) return; const speed = m === p1 ? (wizards[selectedWizard].speed || 1) : (m.botSpeed || 1); const nextX = Math.max(40, Math.min(W - 40, m.x + dx * 230 * speed * dt)); const nextY = Math.max(H * .24, Math.min(H * .82, m.y + dy * 180 * speed * dt)); if (!isArenaPositionBlocked(nextX, nextY, 23)) { m.x = nextX; m.y = nextY; return; } if (!isArenaPositionBlocked(nextX, m.y, 23)) m.x = nextX; if (!isArenaPositionBlocked(m.x, nextY, 23)) m.y = nextY; }
 function getHostileTargets() { return onlineMatch ? [...remotePlayers.values()].filter(player => player.teamId !== teamId) : [p2, ...botPlayers].filter(player => player.teamId === 'bot-team'); }
 function updateSpectatorStatus() {
   if (!spectatorMode) return;
@@ -888,13 +1072,14 @@ function useSecondaryAbility() {
   useShield();
 }
 function applyLeafGust(target, sourceX, sourceY) { const dx = target.x - sourceX; const dy = target.y - sourceY; const distance = Math.hypot(dx, dy); if (distance > 380) return false; const direction = distance ? 1 / distance : 1; target.stunTimer = 2; target.knockbackX = dx * direction * 680; target.knockbackY = dy * direction * 420; target.knockbackTimer = .4; return true; }
-function tickControlEffects(target, dt) { target.stunTimer = Math.max(0, (target.stunTimer || 0) - dt); if (target.knockbackTimer > 0) { target.x = Math.max(40, Math.min(W - 40, target.x + target.knockbackX * dt)); target.y = Math.max(H * .24, Math.min(H * .82, target.y + target.knockbackY * dt)); target.knockbackTimer = Math.max(0, target.knockbackTimer - dt); } }
+function tickControlEffects(target, dt) { target.stunTimer = Math.max(0, (target.stunTimer || 0) - dt); if (target.knockbackTimer > 0) { target.x = Math.max(40, Math.min(W - 40, target.x + target.knockbackX * dt)); target.y = Math.max(H * .24, Math.min(H * .82, target.y + target.knockbackY * dt)); resolveArenaPosition(target); target.knockbackTimer = Math.max(0, target.knockbackTimer - dt); } }
 function useShield() { if (!running || !wizards[selectedWizard].fullShield || p1.shieldUsed) return; p1.shield = 10; p1.shieldUsed = true; setToast('WŁADCA // TARCZA 100% // 10 SEKUND'); }
 function teleportToPointer(event) {
   if (!teleportTargeting || !running || spectatorMode || p1.hp <= 0 || selectedWizard !== 'illusionist') return;
   const rect = canvas.getBoundingClientRect();
   p1.x = Math.max(40, Math.min(W - 40, (event.clientX - rect.left) * W / rect.width));
   p1.y = Math.max(H * .24, Math.min(H * .82, (event.clientY - rect.top) * H / rect.height));
+  resolveArenaPosition(p1);
   teleportTargeting = false;
   p1.secondaryAbilityCooldown = wizards.illusionist.secondaryAbilityCooldown;
   burst(p1.x, p1.y, '#c4a8ff', 18);
@@ -936,6 +1121,7 @@ function update(dt) {
     spell.y += spell.vy * dt;
     spell.life -= dt;
     if (spell.life <= 0) return;
+    if (isArenaPositionBlocked(spell.x, spell.y, 8)) { spell.life = 0; return; }
     if (spell.owner === p1) {
       const healsAlly = Boolean(spell.healAlly);
       if (healsAlly && Math.hypot(spell.x - p1.x, spell.y - p1.y) < 38) {
@@ -997,10 +1183,10 @@ function commitTrade() { if (!tradeState.partner || tradeState.accepted) return;
 function completeTrade(message) { applyTradeOffer(message.ownOffer.items || [], message.ownOffer.coins || 0, false); applyTradeOffer(message.receivedOffer.items || [], message.receivedOffer.coins || 0, true); tradeUi.status.textContent = 'WYMIANA ZAKOŃCZONA'; setToast('WYMIANA ZAKOŃCZONA'); setTimeout(() => tradeUi.modal.classList.add('hidden'), 900); }
 function showChatBubble(nick, text) { chatUi.bubble.textContent = `${nick}: ${text}`; chatUi.bubble.classList.remove('hidden'); const isOwn = nick.toLowerCase() === currentUser.toLowerCase(); chatUi.bubble.style.left = `${(isOwn ? p1.x : p2.x)}px`; chatUi.bubble.style.top = `${(isOwn ? p1.y : p2.y) - 72}px`; clearTimeout(showChatBubble.timer); showChatBubble.timer = setTimeout(() => chatUi.bubble.classList.add('hidden'), 5000); }
 function sendChat(text) { const clean = String(text || '').trim().slice(0, 120); if (!clean) return; if (onlineMatch) sendNetwork({ type: 'chat', text: clean }); else showChatBubble(currentUser, clean); chatUi.input.value = ''; chatUi.modal.classList.add('hidden'); }
-function updateShop() { const accounts = getAccounts(); const accountOwned = accounts[currentUser.toLowerCase()]?.wizards || []; const owned = Array.from(new Set([...(getMap('arcanaOwned')[currentUser.toLowerCase()] || []), ...accountOwned])); ui.coins.textContent = coins; ui.shop.querySelectorAll('.wizard-card[data-wizard]').forEach(card => { const wizard = wizards[card.dataset.wizard]; if (!wizard) return; const selected = card.dataset.wizard === selectedWizard; const hasWizard = wizard.cost === 0 || owned.includes(card.dataset.wizard); const available = hasWizard || (!wizard.ownerOnly && wizard.cost <= coins) || selected; card.classList.toggle('hidden', ownedOnly && !hasWizard); card.classList.toggle('locked', !available); card.classList.toggle('selected', selected); card.querySelector('span').textContent = selected ? 'WYBRANY' : wizard.ownerOnly && !hasWizard ? 'TYLKO WŁAŚCICIEL' : hasWizard ? 'POSIADANY' : wizard.cost === 0 ? 'DARMOWY' : `${wizard.cost} MONET // KUP`; }); window.refreshShopCollections?.(); window.updatePassShop?.(); }
+function updateShop() { const accounts = getAccounts(); const accountOwned = accounts[currentUser.toLowerCase()]?.wizards || []; const owned = Array.from(new Set([...(getMap('arcanaOwned')[currentUser.toLowerCase()] || []), ...accountOwned])); ui.coins.textContent = coins; ui.shop.querySelectorAll('.wizard-card[data-wizard]').forEach(card => { const wizard = wizards[card.dataset.wizard]; if (!wizard) return; const selected = card.dataset.wizard === selectedWizard; const hasWizard = wizard.cost === 0 || owned.includes(card.dataset.wizard); const available = hasWizard || (!wizard.ownerOnly && wizard.cost <= coins) || selected; card.classList.toggle('hidden', ownedOnly && !hasWizard); card.classList.toggle('locked', !available); card.classList.toggle('selected', selected); card.querySelector('span').textContent = selected ? 'WYBRANY' : wizard.ownerOnly && !hasWizard ? 'TYLKO WŁAŚCICIEL' : hasWizard ? 'POSIADANY' : wizard.cost === 0 ? 'DARMOWY' : `${wizard.cost} MONET // KUP`; }); window.refreshShopCollections?.(); window.updatePassShop?.(); updateAchievements(); }
 function updatePrivateWizardCard() { let card = ui.shop.querySelector('.wizard-card[data-wizard="october"]'); if (card) return; card = document.createElement('button'); card.type = 'button'; card.className = 'wizard-card'; card.dataset.wizard = 'october'; const name = document.createElement('b'); name.textContent = wizards.october.name; const label = document.createElement('span'); label.textContent = 'TYLKO WŁAŚCICIEL'; card.append(name, label); card.addEventListener('click', () => openWizard('october')); ui.shop.querySelector('.wizard-offers').append(card); }
 function escapeHtml(value) { return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[character])); }
-function updateFriends() { const key = currentUser.toLowerCase(); const friends = (getMap('arcanaFriends')[key] || []).filter(nick => nick.toLowerCase() !== SUPER_OWNER_NICK); const requests = (getMap('arcanaFriendRequests')[key] || []).filter(nick => nick.toLowerCase() !== SUPER_OWNER_NICK); ui.friendsList.innerHTML = friends.length ? friends.map(nick => `<div class="friend-item"><span class="friend-identity"><span class="friend-avatar" aria-hidden="true">${escapeHtml(nick.slice(0, 1).toUpperCase())}</span><span>${escapeHtml(nick)}</span></span><button type="button" data-group-invite="${encodeURIComponent(nick)}">ZAPROŚ DO GRUPY</button></div>`).join('') : '<div class="friends-empty">BRAK ZNAJOMYCH</div>'; ui.suggestionsList.innerHTML = requests.length ? requests.map(nick => `<div class="friend-item friend-request"><span class="friend-identity"><span class="friend-avatar" aria-hidden="true">${escapeHtml(nick.slice(0, 1).toUpperCase())}</span><span>${escapeHtml(nick)}</span></span><span class="friend-request-actions"><button type="button" data-accept="${encodeURIComponent(nick)}">✓</button><button type="button" data-reject="${encodeURIComponent(nick)}">X</button></span></div>`).join('') : '<div class="friends-empty">BRAK ZAPROSZEŃ</div>'; }
+function updateFriends() { const key = currentUser.toLowerCase(); const friends = (getMap('arcanaFriends')[key] || []).filter(nick => nick.toLowerCase() !== SUPER_OWNER_NICK); const requests = (getMap('arcanaFriendRequests')[key] || []).filter(nick => nick.toLowerCase() !== SUPER_OWNER_NICK); ui.friendsList.innerHTML = friends.length ? friends.map(nick => { const online = onlineFriends.has(nick.toLowerCase()); return `<div class="friend-item"><span class="friend-identity"><span class="friend-avatar" aria-hidden="true">${escapeHtml(nick.slice(0, 1).toUpperCase())}</span><span class="friend-name">${escapeHtml(nick)}<span class="friend-presence-dot${online ? ' is-online' : ''}" ${online ? 'aria-label="Aktywny"' : 'aria-label="Nieaktywny"'} title="${online ? 'Aktywny' : 'Nieaktywny'}"></span></span></span><button type="button" data-group-invite="${encodeURIComponent(nick)}">ZAPROŚ DO GRUPY</button></div>`; }).join('') : '<div class="friends-empty">BRAK ZNAJOMYCH</div>'; ui.suggestionsList.innerHTML = requests.length ? requests.map(nick => `<div class="friend-item friend-request"><span class="friend-identity"><span class="friend-avatar" aria-hidden="true">${escapeHtml(nick.slice(0, 1).toUpperCase())}</span><span>${escapeHtml(nick)}</span></span><span class="friend-request-actions"><button type="button" data-accept="${encodeURIComponent(nick)}">✓</button><button type="button" data-reject="${encodeURIComponent(nick)}">X</button></span></div>`).join('') : '<div class="friends-empty">BRAK ZAPROSZEŃ</div>'; }
 const originalUpdateFriends = updateFriends;
 const originalUpdateShop = updateShop;
 updateShop = function () { loadLimitedWizards(); originalUpdateShop(); updatePrivateWizardCard(); };
@@ -1053,11 +1239,17 @@ function updateUI() { const playerHp = Math.max(0, p1.hp / p1.maxHp * 100); cons
 const updateUIWithPreviewBot = updateUI;
 updateUI = function () { updateUIWithPreviewBot(); if (mode === 'preview') ui.enemies.textContent = `BOT // ${Math.max(0, Math.ceil(p2.hp))}/100 HP`; };
 function draw() {
+  const arena = arenaDefinitions[currentArenaId] || arenaDefinitions.sanctum;
   const bg = ctx.createRadialGradient(W * .5, H * .45, 20, W * .5, H * .5, Math.max(W, H) * .7);
-  bg.addColorStop(0, '#4a3164'); bg.addColorStop(.5, '#1d294b'); bg.addColorStop(1, '#0a1227');
+  bg.addColorStop(0, arena.colors[0]); bg.addColorStop(.5, arena.colors[1]); bg.addColorStop(1, arena.colors[2]);
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
   stars.forEach(star => { ctx.globalAlpha = star.a; ctx.fillStyle = '#f9ddb0'; ctx.fillRect(star.x, star.y, star.r, star.r); });
-  ctx.globalAlpha = 1; ctx.save(); ctx.translate(W / 2, H * .62); ctx.strokeStyle = 'rgba(241,195,120,.45)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 0, Math.min(W * .37, 450), Math.min(H * .16, 125), 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  ctx.globalAlpha = 1; ctx.save(); ctx.translate(W / 2, H * .62); ctx.strokeStyle = arena.ring; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 0, Math.min(W * .37, 450), Math.min(H * .16, 125), 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  getArenaObstacles().forEach(obstacle => {
+    ctx.save(); ctx.shadowColor = arena.obstacle; ctx.shadowBlur = 18; ctx.fillStyle = '#111a2b'; ctx.strokeStyle = arena.obstacle; ctx.lineWidth = 3;
+    ctx.fillRect(obstacle.x, obstacle.y, obstacle.w, obstacle.h); ctx.strokeRect(obstacle.x, obstacle.y, obstacle.w, obstacle.h);
+    ctx.globalAlpha = .55; ctx.beginPath(); ctx.moveTo(obstacle.x + obstacle.w * .2, obstacle.y + obstacle.h * .2); ctx.lineTo(obstacle.x + obstacle.w * .8, obstacle.y + obstacle.h * .8); ctx.moveTo(obstacle.x + obstacle.w * .8, obstacle.y + obstacle.h * .2); ctx.lineTo(obstacle.x + obstacle.w * .2, obstacle.y + obstacle.h * .8); ctx.stroke(); ctx.restore();
+  });
   spells.forEach(spell => {
     if (spell.eagle) {
       drawEagleProjectile(spell);
@@ -1068,10 +1260,12 @@ function draw() {
   particles.forEach(particle => { ctx.globalAlpha = Math.max(0, particle.life * 1.8); ctx.fillStyle = particle.color; ctx.fillRect(particle.x, particle.y, particle.size, particle.size); });
   ctx.globalAlpha = 1;
   const playerLabel = currentUser || 'GRACZ 1'; const rivalLabel = mode === 'preview' || mode.startsWith('bot') ? 'BOT' : (opponentProfile.nick || 'GRACZ 2');
-  drawMage(p1, playerLabel);
-  cloneBodies.forEach(clone => drawMage({ ...p1, x: clone.x, y: clone.y }, `${playerLabel} // KLON`));
+  if (!spectatorMode) {
+    drawMage(p1, playerLabel);
+    cloneBodies.forEach(clone => drawMage({ ...p1, x: clone.x, y: clone.y }, `${playerLabel} // KLON`));
+  }
   if (remotePlayers.size) remotePlayers.forEach(player => { player.clones.forEach(clone => drawMage({ ...player, x: clone.x, y: clone.y }, `${player.nick} // KLON`)); drawMage(player, player.nick); });
-  else { p2.clones.forEach(clone => drawMage({ ...p2, x: clone.x, y: clone.y }, `${rivalLabel} // KLON`)); drawMage(p2, rivalLabel); botPlayers.forEach(player => drawMage(player, player.nick)); }
+  else if (!spectatorMode) { p2.clones.forEach(clone => drawMage({ ...p2, x: clone.x, y: clone.y }, `${rivalLabel} // KLON`)); drawMage(p2, rivalLabel); botPlayers.forEach(player => drawMage(player, player.nick)); }
 }
 function drawEagleProjectile(spell) {
   ctx.save();
@@ -1187,9 +1381,15 @@ function handleNetworkMessageV2(message) {
     const requests = getMap('arcanaFriendRequests');
     friends[key] = Array.isArray(message.friends) ? message.friends : [];
     requests[key] = Array.isArray(message.requests) ? message.requests : [];
+    onlineFriends = new Set((message.onlineFriends || []).map(nick => String(nick).toLowerCase()));
     saveMap('arcanaFriends', friends);
     saveMap('arcanaFriendRequests', requests);
     if (message.notice) ui.inviteMessage.textContent = message.notice;
+    updateFriends();
+    return;
+  }
+  if (message.type === 'friend-presence') {
+    onlineFriends = new Set((message.onlineFriends || []).map(nick => String(nick).toLowerCase()));
     updateFriends();
     return;
   }
@@ -1226,13 +1426,41 @@ function handleNetworkMessageV2(message) {
   if (message.type === 'trade-offer') { if (tradeState.partner?.toLowerCase() !== message.fromNick?.toLowerCase()) return; tradeState.partnerItems = Array.isArray(message.offer?.items) ? message.offer.items : []; tradeState.partnerCoins = Math.max(0, Number(message.offer?.coins) || 0); if (message.changed) { tradeState.accepted = false; tradeUi.status.textContent = 'OFERTA ZAKTUALIZOWANA // ZAAKCEPTUJ PONOWNIE'; } renderTrade(); return; }
   if (message.type === 'trade-complete') { completeTrade(message); return; }
   if (message.type === 'hello') { sendNetwork({ type: 'career-get' }); return; }
+  if (message.type === 'active-matches') { renderActiveMatches(Array.isArray(message.matches) ? message.matches : []); return; }
   if (message.type === 'waiting') { ui.join.textContent = `CZEKANIE NA GRACZA // KOD ${message.code}`; return; }
+  if (message.type === 'spectate-error') { activeMatchesUi.status.textContent = message.message; setToast(message.message); ui.join.textContent = message.message; return; }
+  if (message.type === 'spectate-started') {
+    currentArenaId = arenaDefinitions[message.arenaId] ? message.arenaId : 'sanctum';
+    spectatorMode = true;
+    onlineMatch = true;
+    joined = true;
+    running = true;
+    mode = 'spectator';
+    teamId = message.teamId || (message.players || [])[0]?.teamId || '';
+    remotePlayers.clear();
+    (message.players || []).forEach((player, index) => remotePlayers.set(player.nick.toLowerCase(), {
+      ...player, x: index === 0 ? W * .27 : W * .73, y: H * .59,
+      hp: 100, maxHp: 100, mana: 100, clones: [], color: index === 0 ? '#72e4d0' : '#ef7693',
+      accent: index === 0 ? '#d8fff2' : '#ffe0e9', face: index === 0 ? 1 : -1, cooldown: 0
+    }));
+    ui.start.classList.add('hidden');
+    ui.reveal.classList.add('hidden');
+    activeMatchesUi.modal.classList.add('hidden');
+    clearInterval(activeMatchPollTimer);
+    ui.join.textContent = 'OBSERWUJESZ MECZ // NA ŻYWO';
+    ui.status.textContent = 'TRYB OBSERWATORA';
+    ui.event.textContent = 'ARENA NA ŻYWO';
+    document.getElementById('spectatorExitButton').classList.remove('hidden');
+    updateDeviceControls();
+    return;
+  }
   if (message.type === 'queue-waiting') { randomQueued = true; queueMatchType = message.matchType || queueMatchType; ui.join.textContent = message.ranked ? 'RANKING 3 NA 3 // CZEKANIE NA DRUGĄ DRUŻYNĘ' : `${String(queueMatchType).toUpperCase()} // CZEKANIE NA GRACZY`; return; }
   if (message.type === 'queue-cancelled') { randomQueued = false; rankedGameActive = false; ui.join.textContent = 'ANULOWANO KOLEJKĘ'; return; }
   if (message.type === 'queue-error' || message.type === 'group-error') { randomQueued = false; rankedGameActive = false; setToast(message.message); return; }
   if (message.type === 'group-state') { groupId = message.groupId || ''; groupMembers = message.members || []; groupInviteUi.status.textContent = groupMembers.length > 1 ? `GRUPA: ${groupMembers.join(' + ')} // ${groupMembers.length}/3` : ''; updateFriends(); return; }
   if (message.type === 'group-invite') { pendingGroupInvite = message; groupInviteUi.text.textContent = `${message.from} ZAPRASZA CIĘ DO GRUPY`; groupInviteUi.modal.classList.remove('hidden'); return; }
   if (message.type === 'matched') {
+    currentArenaId = arenaDefinitions[message.arenaId] ? message.arenaId : 'sanctum';
     rankedGameActive = message.ranked === true; randomQueued = false; randomQueueButton.textContent = 'LOSOWA GRA →'; onlineMatch = true; joined = true; spectatorMode = false; teamId = message.teamId || `solo:${currentUser.toLowerCase()}`; opponentProfile = (message.opponents || [message.opponent].filter(Boolean))[0] || {}; matchRewardGranted = false; remotePlayers.clear();
     (message.players || []).filter(player => player.nick?.toLowerCase() !== currentUser.toLowerCase()).forEach(player => remotePlayers.set(player.nick.toLowerCase(), { ...player, x: W * .73, y: H * .59, hp: 100, maxHp: 100, mana: 100, clones: [], color: '#ef7693', accent: '#ffe0e9', face: -1, cooldown: 0 }));
     if (!remotePlayers.size && message.opponent?.nick) remotePlayers.set(message.opponent.nick.toLowerCase(), { ...message.opponent, teamId: 'opponent', x: W * .73, y: H * .59, hp: 100, maxHp: 100, mana: 100, clones: [], color: '#ef7693', accent: '#ffe0e9', face: -1, cooldown: 0 });
@@ -1245,7 +1473,7 @@ function handleNetworkMessageV2(message) {
   }
   if (message.type === 'spell') {
     const incoming = message.spell; const owner = remotePlayers.get(String(message.ownerNick || '').toLowerCase()) || { ...p2, nick: message.ownerNick, teamId: message.teamId };
-    if (p1.reflectShield > 0 && message.teamId !== teamId) { const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x); const reflected = { ...incoming, id: incoming.id, x: p1.x, y: p1.y, vx: Math.cos(angle) * 520, vy: Math.sin(angle) * 520, owner: p1, teamId, ownerNick: currentUser }; spells.push(reflected); sendNetwork({ type: 'reflect', id: incoming.id, reflector: currentUser, spell: { ...reflected, x: reflected.x / W, y: reflected.y / H, vx: reflected.vx / W, vy: reflected.vy / H } }); return; }
+    if (!spectatorMode && p1.reflectShield > 0 && message.teamId !== teamId) { const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x); const reflected = { ...incoming, id: incoming.id, x: p1.x, y: p1.y, vx: Math.cos(angle) * 520, vy: Math.sin(angle) * 520, owner: p1, teamId, ownerNick: currentUser }; spells.push(reflected); sendNetwork({ type: 'reflect', id: incoming.id, reflector: currentUser, spell: { ...reflected, x: reflected.x / W, y: reflected.y / H, vx: reflected.vx / W, vy: reflected.vy / H } }); return; }
     const sameTeam = message.teamId === teamId; spells.push({ ...incoming, x: (sameTeam ? incoming.x : 1 - incoming.x) * W, y: incoming.y * H, vx: (sameTeam ? incoming.vx : -incoming.vx) * W, vy: incoming.vy * H, owner, teamId: message.teamId }); return;
   }
   if (message.type === 'reflect') { spells.forEach(spell => { if (spell.id === message.id) spell.life = 0; }); const shot = message.spell; const owner = remotePlayers.get(String(message.reflector || '').toLowerCase()) || { ...p2, nick: message.reflector, teamId: 'opponent' }; spells.push({ ...shot, x: (1 - shot.x) * W, y: shot.y * H, vx: -shot.vx * W, vy: shot.vy * H, owner, teamId: owner.teamId }); return; }
@@ -1258,17 +1486,34 @@ function handleNetworkMessageV2(message) {
     return;
   }
   if (message.type === 'round-ended') {
+    if (spectatorMode) {
+      gameStartToken += 1;
+      running = false;
+      spectatorMode = false;
+      onlineMatch = false;
+      joined = false;
+      document.getElementById('spectatorExitButton').classList.add('hidden');
+      ui.start.classList.remove('hidden');
+      ui.join.textContent = 'POJEDYNEK ZAKOŃCZONY // MOŻESZ OBSERWOWAĆ PONOWNIE';
+      ui.status.textContent = 'OBSERWACJA ZAKOŃCZONA';
+      ui.event.textContent = message.winnerTeamId ? 'RUNDĘ WYGRANO' : 'POJEDYNEK ZAKOŃCZONY';
+      remotePlayers.clear();
+      if (matchSocket) sendNetwork({ type: 'leave-room' });
+      return;
+    }
     const won = message.winnerTeamId ? message.winnerTeamId === teamId : message.winnerNick?.toLowerCase() === currentUser.toLowerCase();
     if (won && !matchRewardGranted && opponentProfile.dropEnabled && keychains[opponentProfile.dropCharm]) { grantKeychain(opponentProfile.dropCharm); matchRewardGranted = true; setToast(`ZDOBYWASZ BRELOCZEK: ${keychains[opponentProfile.dropCharm].name}`); }
-    if (running) { if (won) { const reward = window.applyMoneyMultiplier ? window.applyMoneyMultiplier(100) : 100; coins += reward; persistCoins(); ui.result.textContent = 'WYGRAŁEŚ!'; ui.result.classList.remove('hidden', 'loss'); ui.result.classList.add('win'); setToast(`+${reward} MONET ZA ZWYCIĘSTWO`); } else { coins = Math.max(0, coins - 50); persistCoins(); ui.result.textContent = 'PRZEGRAŁEŚ!'; ui.result.classList.remove('hidden', 'win'); ui.result.classList.add('loss'); } }
+    if (running) { if (won) { const reward = window.applyMoneyMultiplier ? window.applyMoneyMultiplier(100) : 100; coins += reward; persistCoins(); ui.result.textContent = 'WYGRAŁEŚ!'; ui.result.classList.remove('hidden', 'loss'); ui.result.classList.add('win'); setToast(`+${reward} MONET ZA ZWYCIĘSTWO`); } else { coins = Math.max(0, coins - 50); persistCoins(); ui.result.textContent = 'PRZEGRAŁEŚ!'; ui.result.classList.remove('hidden', 'win'); ui.result.classList.add('loss'); updateAchievements({ duels: 1, losses: 1 }); } }
     gameStartToken += 1; ui.reveal.classList.add('hidden'); onlineMatch = false; joined = false; running = false; spectatorMode = false; remotePlayers.clear(); ui.start.classList.remove('hidden'); ui.join.textContent = 'RUNDA ZAKOŃCZONA // DOŁĄCZ PONOWNIE'; updateDeviceControls(); if (matchSocket) sendNetwork({ type: 'leave-room' }); return;
   }
   if (message.type === 'opponent-left') { gameStartToken += 1; ui.reveal.classList.add('hidden'); onlineMatch = false; joined = false; running = false; spectatorMode = false; ui.start.classList.remove('hidden'); ui.join.textContent = 'PRZECIWNIK OPUŚCIŁ GRĘ'; updateDeviceControls(); setToast('PRZECIWNIK OPUŚCIŁ GRĘ'); }
 }
 const handleNetworkMessageWithGameOver = handleNetworkMessageV2;
 handleNetworkMessageV2 = function (message) {
+  const wasSpectator = spectatorMode;
   handleNetworkMessageWithGameOver(message);
   if (message.type === 'round-ended') {
+    if (wasSpectator) return;
     const playerWon = message.winnerTeamId ? message.winnerTeamId === teamId : message.winnerNick?.toLowerCase() === currentUser.toLowerCase();
     showGameOver(playerWon);
   }
@@ -1293,6 +1538,8 @@ addEventListener('keydown', event => {
 }, true);
 profileUi.button.addEventListener('click', openProfile);
 profileUi.close.addEventListener('click', () => profileUi.modal.classList.add('hidden'));
+document.getElementById('achievementsButton').addEventListener('click', () => { updateAchievementsUI(); document.getElementById('achievementsModal').classList.remove('hidden'); });
+document.getElementById('achievementsClose').addEventListener('click', () => document.getElementById('achievementsModal').classList.add('hidden'));
 profileUi.settingsButton.addEventListener('click', () => { const expanded = profileUi.settingsButton.getAttribute('aria-expanded') === 'true'; profileUi.settingsButton.setAttribute('aria-expanded', String(!expanded)); profileUi.settings.classList.toggle('hidden', expanded); });
 profileUi.language.addEventListener('change', () => updateLanguageSelection(profileUi.language.value));
 profileUi.theme.addEventListener('change', () => applyGameTheme(profileUi.theme.value));
@@ -1316,7 +1563,9 @@ groupInviteUi.accept.addEventListener('click', () => acceptGroupInvite(true));
 groupInviteUi.reject.addEventListener('click', () => acceptGroupInvite(false));
 modeSelectButton.addEventListener('click', () => { const expanded = modeSelectButton.getAttribute('aria-expanded') === 'true'; modeSelectButton.setAttribute('aria-expanded', String(!expanded)); modeOptions.classList.toggle('hidden', expanded); });
 modeOptions.addEventListener('click', event => { const option = event.target.closest('[data-game-mode]'); if (!option) return; selectedGameMode = option.dataset.gameMode; modeOptions.querySelectorAll('[data-game-mode]').forEach(button => button.classList.toggle('selected', button === option)); modeSelectButton.textContent = `TRYB GRY: ${option.textContent}`; modeSelectButton.setAttribute('aria-expanded', 'false'); modeOptions.classList.add('hidden'); });
-playButton.addEventListener('click', () => { if (randomQueued && rankedGameActive) { randomQueued = false; rankedGameActive = false; sendNetwork({ type: 'queue-cancel' }); ui.join.textContent = 'ANULOWANO KOLEJKĘ RANKINGOWĄ'; return; } if (selectedGameMode === 'ranked') { startRankedQueue(); return; } rankedGameActive = false; if (selectedGameMode === 'player') { startCodeMatch(); return; } leaveMatchConnection(); startGame(selectedGameMode); });
+activeMatchesUi.close.addEventListener('click', () => { clearInterval(activeMatchPollTimer); activeMatchesUi.modal.classList.add('hidden'); });
+activeMatchesUi.refresh.addEventListener('click', requestActiveMatches);
+playButton.addEventListener('click', () => { if (randomQueued && rankedGameActive) { randomQueued = false; rankedGameActive = false; sendNetwork({ type: 'queue-cancel' }); ui.join.textContent = 'ANULOWANO KOLEJKĘ RANKINGOWĄ'; return; } if (selectedGameMode === 'ranked') { startRankedQueue(); return; } rankedGameActive = false; if (selectedGameMode === 'player') { startCodeMatch(); return; } if (selectedGameMode === 'spectator') { startSpectatorMatch(); return; } leaveMatchConnection(); startGame(selectedGameMode); });
 document.getElementById('playAgainButton').addEventListener('click', replayGame);
 document.getElementById('backToLobbyButton').addEventListener('click', returnToLobby);
 newsUi.close.addEventListener('click', () => toggleNews(false));
@@ -1361,7 +1610,7 @@ ownerUi.ban.addEventListener('click', () => changeBan(true));
 ownerUi.unban.addEventListener('click', () => changeBan(false));
 ownerUi.giveCoins.addEventListener('click', giveCoins);
 ownerUi.giveWizard.addEventListener('click', giveWizard);
-ui.friendsButton.addEventListener('click', () => { setFriendsTab('friends'); ui.friendsModal.classList.remove('hidden'); ui.inviteMessage.textContent = ''; updateFriends(); });
+ui.friendsButton.addEventListener('click', () => { setFriendsTab('friends'); ui.friendsModal.classList.remove('hidden'); ui.inviteMessage.textContent = ''; updateFriends(); connectMatchSocket(() => sendNetwork({ type: 'friends-presence' })); });
 ui.friendsTab.addEventListener('click', () => setFriendsTab('friends'));
 ui.requestsTab.addEventListener('click', () => setFriendsTab('requests'));
 ui.suggestionsTab.addEventListener('click', () => setFriendsTab('suggestions'));
@@ -2851,10 +3100,29 @@ showAuthForm('register');
       description.textContent = r.text;
       const timestamp = document.createElement('span');
       timestamp.textContent = r.time;
-      row.append(summary, description, timestamp);
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.className = 'admin-report-delete';
+      deleteButton.textContent = 'USUŃ ZGŁOSZENIE';
+      deleteButton.addEventListener('click', () => window.deleteReport(i));
+      row.append(summary, description, timestamp, deleteButton);
       list.appendChild(row);
     });
   }
+  window.deleteReport = function (index) {
+    const role = userRoles[currentUser];
+    if (currentUser !== OWNER && role !== "admin") {
+      setToast('TYLKO WŁAŚCICIEL LUB ADMIN MOŻE USUNĄĆ ZGŁOSZENIE');
+      return;
+    }
+    if (!Number.isInteger(index) || !reports[index]) return;
+    if (!window.confirm(`Usunąć zgłoszenie dotyczące ${reports[index].target}?`)) return;
+    const removed = reports.splice(index, 1)[0];
+    localStorage.setItem('arcanaReports', JSON.stringify(reports));
+    sendNetwork({ type: 'report-delete', target: removed?.target || '', index });
+    loadAdminReports();
+    setToast('ZGŁOSZENIE USUNIĘTE');
+  };
   window.refreshAdminReports = loadAdminReports;
 
   // ============================================================
